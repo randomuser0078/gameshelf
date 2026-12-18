@@ -49,6 +49,7 @@ ApplicationWindow {
     property int artIndex: -1     // the game whose Pictures panel is open
     property bool setupVisible: false   // This PC (SetupPanel): from Help, or the notice when something the games need is gone
     property bool installVisible: false // Install what's missing (InstallDialog): only ever opened by the person
+    property bool exitVisible: false    // Exit Game Shelf? (Esc or the controller's B on the bare shelf)
     // the games folder is the person's choice (2026-12-02): the picker, and what happened after a pick ("" = nothing to say)
     property string folderNote: ""
     property bool folderNoteFailed: false
@@ -99,7 +100,7 @@ ApplicationWindow {
         }
     }
     Timer { id: folderNoteClear; interval: 9000; onTriggered: if (!win.folderNoteFailed) win.folderNote = "" }
-    readonly property bool panelOpen: helpVisible || optionsVisible || controlsVisible || pairVisible || tuneVisible || langVisible || setupVisible || installVisible || savesIndex >= 0 || artIndex >= 0
+    readonly property bool panelOpen: helpVisible || optionsVisible || controlsVisible || pairVisible || tuneVisible || langVisible || setupVisible || installVisible || exitVisible || savesIndex >= 0 || artIndex >= 0
     // something missing that the system's package manager can install, and a way to ask for the password (setup_check)
     readonly property bool canInstall: !!(backend.setup.installer && backend.setup.installer.pkexec)
                                        && (backend.setup.checks || []).some(c => c.state !== "ok" && (c.packages || []).length > 0)
@@ -186,9 +187,11 @@ ApplicationWindow {
         }
     }
 
-    // Esc / Backspace / the controller's B: closes what is on top, else puts the case back
-    function back() {
-        if (welcomeKeys && welcome.step > 0) welcome.back()
+    // Esc / Backspace / the controller's B: closes what is on top, else puts the case back. mayExit (Esc and B, not Backspace):
+    // with nothing open at all, asks whether to exit Game Shelf
+    function back(mayExit) {
+        if (exitVisible) exitVisible = false
+        else if (welcomeKeys && welcome.step > 0) welcome.back()
         else if (controllerBar.menuSeat >= 0) controllerBar.menuSeat = -1   // a controller's menu, on the bare shelf
         else if (tuneVisible) { if (tunePanel.testing) tunePanel.testing = false; else tuneVisible = false }   // Esc ends a live test first
         else if (langVisible) langVisible = false
@@ -200,13 +203,22 @@ ApplicationWindow {
         else if (savesIndex >= 0) savesIndex = -1
         else if (optionsVisible) optionsVisible = false
         else if (helpVisible) helpVisible = false
-        else putBack()
+        else if (selectedIndex >= 0) putBack()
+        else if (mayExit) askExit()
+    }
+    // the bare shelf (no case, panel or controller menu open): Yes / No, the ring on Yes so Enter or A answers at once.
+    // Not while a game runs, as Q
+    function askExit() {
+        if (backend.busy || panelOpen) return
+        exitVisible = true
+        const yes = navDefault(navTargets())
+        if (yes) { navItem = yes; navShown = true }
     }
     function openSaves() { if (!backend.busy && !optionsVisible && selectedIndex >= 0 && selectedIndex < count) savesIndex = selectedIndex }
     function openPictures() { if (!backend.busy && !optionsVisible && selectedIndex >= 0 && selectedIndex < count) artIndex = selectedIndex }
     // C: in an open case, that game's own controls (b8); else the shelf's
     function openControls(forCase) {
-        if (backend.busy) return
+        if (backend.busy || exitVisible) return
         if (controlsVisible) { controlsPanel.requestClose(); return }
         controlsGame = forCase && selectedIndex >= 0 && selectedIndex < count ? selectedIndex : -1
         optionsVisible = false
@@ -218,7 +230,7 @@ ApplicationWindow {
     // the hand cursor, shown and enabled) can take the focus ring. The d-pad / stick / arrow keys move the ring to the nearest
     // one that way, A / Enter presses it. On the bare shelf left / right walk the cases as before. A click area can opt out
     // (padIgnore: true) or ask to be where the ring starts (padDefault: true; a primary button also counts).
-    readonly property Item navScope: installVisible ? installDialog : setupVisible ? setupPanel : langVisible ? langPanel : tuneVisible ? tunePanel : controlsVisible ? controlsPanel
+    readonly property Item navScope: exitVisible ? exitDialog : installVisible ? installDialog : setupVisible ? setupPanel : langVisible ? langPanel : tuneVisible ? tunePanel : controlsVisible ? controlsPanel
         : pairVisible ? pairPanel : artIndex >= 0 ? artPanel : savesIndex >= 0 ? savesPanel : optionsVisible ? optionsPanel : helpVisible ? helpPanel
         : selectedIndex === count ? adderCase : selectedIndex >= 0 ? cases.itemAt(selectedIndex) : welcomeKeys ? welcome : null
     property Item navItem: null
@@ -319,9 +331,9 @@ ApplicationWindow {
     function padButton(a) {
         if (a === "a" && pointer.shown) { pointer.press(); return }   // the stick's pointer is out: A presses where it is (let go = a click; held = a drag)
         if (a === "a") { if (crashBar.visible && !navScope) backend.startAgain(); else if (navScope) navPress(); else activate() }
-        else if (a === "b") { if (crashBar.visible && !navScope) backend.clearCrash(); else back() }
-        else if (a === "plus") { if (!backend.busy && !controlsVisible && !tuneVisible && !langVisible) optionsVisible = !optionsVisible }
-        else if (a === "minus") helpVisible = !helpVisible
+        else if (a === "b") { if (crashBar.visible && !navScope) backend.clearCrash(); else back(true) }
+        else if (a === "plus") { if (!backend.busy && !controlsVisible && !tuneVisible && !langVisible && !exitVisible) optionsVisible = !optionsVisible }
+        else if (a === "minus") { if (!exitVisible) helpVisible = !helpVisible }
         else if ((a === "l" || a === "r") && navScope && navScope.tabs && navScope.tabs.length && (!helpVisible || navScope === helpPanel)) navScope.nextTab(a === "r" ? 1 : -1)   // Options' tabs, when it is on top
         else if (a === "x") openSaves()
         else if (a === "y") openPictures()
@@ -365,10 +377,11 @@ ApplicationWindow {
     // Enter: what the ring is on when it shows, else as before (the welcome's Next, open / play the case)
     Shortcut { sequences: ["Return", "Enter", "Space"]; context: Qt.ApplicationShortcut
                onActivated: win.navShown && win.navScope ? win.navPress() : win.welcomeKeys ? welcome.next() : win.activate() }
-    Shortcut { sequences: ["Escape", "Backspace"]; context: Qt.ApplicationShortcut; onActivated: win.back() }
+    Shortcut { sequence: "Escape"; context: Qt.ApplicationShortcut; onActivated: win.back(true) }
+    Shortcut { sequence: "Backspace"; context: Qt.ApplicationShortcut; onActivated: win.back(false) }
     Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; onActivated: win.openPictures() }
     Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; onActivated: win.openSaves() }
-    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; onActivated: if (!backend.busy && !win.controlsVisible && !win.tuneVisible && !win.langVisible) win.optionsVisible = !win.optionsVisible }
+    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; onActivated: if (!backend.busy && !win.controlsVisible && !win.tuneVisible && !win.langVisible && !win.exitVisible) win.optionsVisible = !win.optionsVisible }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut
                onActivated: win.openControls(!win.optionsVisible) }
     Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; enabled: !!win.navScope; onActivated: win.navGo("up") }
@@ -378,7 +391,7 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+Tab"; context: Qt.ApplicationShortcut; enabled: !!win.navScope && !!win.navScope.tabs && win.navScope.tabs.length > 0 && (!win.helpVisible || win.navScope === helpPanel); onActivated: win.navScope.nextTab(-1) }
     Shortcut { sequence: "PgUp"; context: Qt.ApplicationShortcut; enabled: win.helpVisible || win.controlsVisible || win.setupVisible; onActivated: (win.setupVisible ? setupPanel : win.controlsVisible ? controlsPanel : helpPanel).scroll(-500) }
     Shortcut { sequence: "PgDown"; context: Qt.ApplicationShortcut; enabled: win.helpVisible || win.controlsVisible || win.setupVisible; onActivated: (win.setupVisible ? setupPanel : win.controlsVisible ? controlsPanel : helpPanel).scroll(500) }
-    Shortcut { sequences: ["?", "H", "F1"]; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequences: ["?", "H", "F1"]; context: Qt.ApplicationShortcut; onActivated: if (!win.exitVisible) win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: if (!backend.busy) Qt.quit() }
     Shortcut { sequence: "F11"; context: Qt.ApplicationShortcut
                onActivated: win.visibility === Window.FullScreen ? win.showNormal() : win.showFullScreen() }
@@ -999,6 +1012,26 @@ ApplicationWindow {
         anchors.fill: parent
         visible: win.installVisible
         onClosed: win.installVisible = false
+    }
+    // Exit Game Shelf? Esc or the controller's B with nothing open (win.askExit). Yes quits; No, Esc / B again, the round
+    // close button or a click outside go back to the shelf
+    PanelFrame {
+        id: exitDialog
+        z: 320
+        anchors.fill: parent
+        visible: win.exitVisible
+        title: qsTr("Exit Game Shelf?")
+        maxWidth: 520
+        onClosed: win.exitVisible = false
+        Text {
+            width: parent ? parent.width : 0; wrapMode: Text.WordWrap
+            text: qsTr("A game that is being added keeps building after you exit.")
+            color: Theme.c("#9a9aa2"); font.family: "Noto Sans"; font.pixelSize: 15
+        }
+        footer: [
+            PanelButton { label: qsTr("Yes"); primary: true; onClicked: Qt.quit() },
+            PanelButton { label: qsTr("No"); onClicked: win.exitVisible = false }
+        ]
     }
 
     // The focus ring (b14): round what the controller or the arrow keys are on; the mouse moving hides it.

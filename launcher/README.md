@@ -38,7 +38,7 @@ exits.
 | --- | --- |
 | ← → | Move along the shelf |
 | Enter | Take the game off the shelf, then play it |
-| Esc | Put the game back, or close a panel |
+| Esc | Put the game back, or close a panel; on the shelf, ask to exit Game Shelf |
 | S | Earlier saves of the open game |
 | P | Pictures of the open game |
 | O | Options |
