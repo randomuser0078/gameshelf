@@ -139,7 +139,7 @@ PanelFrame {
             Keys { rowW: panel.colW
                    rows: [[["←", "→"], qsTr("Move along the shelf")],
                           [["Enter"], qsTr("Take the game off the shelf, then play it")],
-                          [["Esc"], qsTr("Put the game back, or close a panel")],
+                          [["Esc"], qsTr("Put the game back, or close a panel; on the shelf, exit Game Shelf")],
                           [["O"], qsTr("Options")],
                           [["F11"], qsTr("Full screen on or off")],
                           [["?", "F1"], qsTr("This help")],
