@@ -1,0 +1,18 @@
+ooz: open source Kraken / Mermaid / Selkie / Leviathan / LZNA / Bitknit (Oodle) decompressor
+Copyright (C) 2016, Powzix. License: GNU GPL version 3 or (at your option) any later version (kraken.cpp's header; full text: COPYING).
+GPL-3.0 code may be combined with this AGPL-3.0 repository (AGPL-3.0 section 13 / GPL-3.0 section 13).
+
+Upstream: https://github.com/powzix/ooz
+Commit:   05038060aa68f9187ae9923b2388ca8db40e58d1 (2019-02-13), fetched 2026-12-01
+Used by:  tools/oodle/oozd.cpp -> bin/oozd, which tools/nxshader/trinity.py builds on first use (g++) to read Game Freak's
+          Trinity packs (Pokemon Legends Z-A's arc/data.trpfs) in the shader prebuild. Nothing is downloaded at build or run time.
+
+Files as fetched: lzna.cpp, bitknit.cpp, README.md.
+Changed here (s2r, 2026-12-01):
+  - kraken.cpp: the Windows command-line tool at the end (from "The decompressor will write outside of the target buffer" on:
+    file loading, the oo2core DLL loader, main) is wrapped in #ifndef OOZ_NO_CLI ... #endif; the build defines OOZ_NO_CLI.
+    The decoder itself is unchanged.
+  - stdafx.h: replaced. Upstream's includes Windows.h / intrin.h / tchar.h; this one gives the same typedefs and the MSVC
+    intrinsics the decoder uses (_BitScanReverse/_BitScanForward, _rotl, _byteswap_*, __forceinline) for GCC/Clang on x86-64.
+  - targetver.h, ooz.sln, ooz.vcxproj(.filters), stdafx.cpp, testdata/: not copied (Visual Studio project files and test data).
+Upstream's README warns the decoder is not fuzz safe: oozd runs it in its own process with size limits (see oozd.cpp).

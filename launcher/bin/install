@@ -1,0 +1,12 @@
+#!/bin/sh
+# Builds the Arch package and installs it, so Game Shelf shows up in the app
+# launcher. Installing asks for your password in a dialog (pkexec), which also
+# works where sudo has no terminal to ask in.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+"$ROOT/bin/build"
+cd "$ROOT/pkgbuild"
+makepkg -f "$@"
+pkg="$(makepkg --packagelist | grep -v -- '-debug-')"
+pkexec pacman -U --noconfirm "$pkg"

@@ -1,0 +1,485 @@
+# SwitchRecomp - Copyright 2026 MZ Labs
+# Licensed under the GNU Affero General Public License v3.0, see LICENSE.txt and NOTICE.txt.
+# Forks and derived works have to keep the credit to SwitchRecomp by MZ Labs and the startup screen.
+"""
+nxloader: NSO0/NRO0, MOD0, dynamic section, symbols, relocs, .eh_frame.
+Load addresses are decided here and baked into the generated code, the C runtime
+loads modules in the same order.
+"""
+import os, struct, hashlib
+
+try:
+    import lz4.block as _lz4
+except Exception:           # no lz4 module, use the slow pure python one
+    _lz4 = None
+
+CODE_BASE = 0x08000000      # same as hw (39-bit AS)
+PAGE = 0x1000
+
+
+def lz4_block(src, size):
+    if _lz4:
+        return _lz4.decompress(src, uncompressed_size=size)
+    out = bytearray(); i = 0; n = len(src)
+    while i < n:
+        tok = src[i]; i += 1
+        l = tok >> 4
+        if l == 15:
+            while True:
+                b = src[i]; i += 1; l += b
+                if b != 255: break
+        out += src[i:i + l]; i += l
+        if i >= n: break
+        off = src[i] | (src[i + 1] << 8); i += 2
+        m = tok & 15
+        if m == 15:
+            while True:
+                b = src[i]; i += 1; m += b
+                if b != 255: break
+        m += 4; p = len(out) - off
+        if off == 0 or p < 0:
+            raise ValueError('LZ4 data is damaged (bad match offset %d at byte %d): the NSO is corrupt, encrypted '
+                             'or not a plain Switch executable; dump the game again' % (off, i))
+        for k in range(m): out.append(out[p + k])
+    return bytes(out)
+
+
+def align(x, a=PAGE):
+    return (x + a - 1) & ~(a - 1)
+
+
+# built-in code patches, by module build id: (module, build id hex, module offset, original word, replacement, what).
+# Ocarina of Time (Switch 2, 0400486024DEC000): take the "dynamic resolution disabled" path so the 3D renders at full
+# scale instead of following its GPU time controller down to 480p (from Lichii's built-in patch list). The word at the
+# offset has to be the original or nothing is changed. SWR_NO_BUILTIN_PATCHES=1 turns them off
+BUILTIN_PATCHES = [
+    ('main', 'E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348', 0x805BD0, 0x360041E8, 0x1400020F,
+     'Ocarina of Time: full resolution (tbz w8, #0 -> b)'),
+    # Pokemon Legends Z-A (0100F43008C44000, update 2.0.2): 60 frames a second. Once a frame main+0x1B29660 reads the frame rate the game runs at from its
+    # frame-rate settings (the byte at +0x20 of the object at +0x40: 0 FPS60, 1 FPS30, 2 FPS20, 3 FPS15, 4 FPS12, the enum of trinity_config's baseFrameRate) and
+    # hands it to the window (present interval = value + 1, main+0x17FB5E0). The package's trinity_config.trowc does not set it and the program's own value is FPS30;
+    # nothing the program asks the system (services, GetInfo, the add-on list) was seen to change it. With FPS60 read there the game steps by measured time as before
+    # (it falls back to 30, 20... by its own rule when frames take longer) and holds 58 to 60 here. SWR_NO_BUILTIN_PATCHES=1 at build time keeps the game's 30
+    ('main', 'B1F12FD919EAE86AB8A978317677E64BCE443D1F', 0x1B296D8, 0x39C08134, 0x2A1F03F4,
+     'Pokemon Legends Z-A: base frame rate 60 instead of 30 (ldrsb w20, [x9, #0x20] -> mov w20, wzr)'),
+]
+
+
+def apply_builtin_patches(name, image, build_id):
+    if os.environ.get('SWR_NO_BUILTIN_PATCHES'): return image
+    bid = build_id.hex().upper()
+    for mod, want, off, orig, repl, what in BUILTIN_PATCHES:
+        if mod != name or not bid.startswith(want) or off + 4 > len(image): continue
+        if struct.unpack_from('<I', image, off)[0] != orig:
+            print('patch skipped (different code at %#x): %s' % (off, what)); continue
+        image = bytearray(image); struct.pack_into('<I', image, off, repl); image = bytes(image)
+        print('patch applied: %s' % what)
+    return image
+
+
+class Module:
+    """decompressed module image (text|ro|data|bss)"""
+    def __init__(self, name, image, text, ro, data, bss, build_id=b''):
+        image = apply_builtin_patches(name, image, build_id)
+        self.name = name; self.image = image
+        self.text = text; self.ro = ro; self.data = data      # (offset, size)
+        self.bss = bss                                        # size
+        self.build_id = build_id
+        self.size = align(max(data[0] + data[1], len(image)) + bss)
+        self.base = 0
+        self.syms = {}; self.funcs = set(); self.fde = []; self.imports = []
+        self.relptrs = set(); self.mod0 = None
+        self.parse()
+
+    # ---------------------------------------------------------------- parsing
+    def u32(self, o): return struct.unpack_from('<I', self.image, o)[0]
+    def u64(self, o): return struct.unpack_from('<Q', self.image, o)[0]
+    def s32(self, o): return struct.unpack_from('<i', self.image, o)[0]
+
+    def word(self, off):
+        if 0 <= off <= len(self.image) - 4:
+            return struct.unpack_from('<I', self.image, off)[0]
+        return None
+
+    def in_text(self, off):
+        return self.text[0] <= off < self.text[0] + self.text[1] and not off & 3
+
+    def parse(self):
+        img = self.image
+        m0 = self.u32(4)
+        if m0 + 0x1C <= len(img) and img[m0:m0 + 4] == b'MOD0':
+            dyn = m0 + self.s32(m0 + 4)
+            self.mod0 = dict(off=m0, dynamic=dyn, bss_start=m0 + self.s32(m0 + 8), bss_end=m0 + self.s32(m0 + 12),
+                             ehf_start=m0 + self.s32(m0 + 16), ehf_end=m0 + self.s32(m0 + 20))
+            self.parse_dynamic(dyn)
+            self.parse_eh(self.mod0['ehf_start'], self.mod0['ehf_end'])
+
+    def parse_dynamic(self, off):
+        d = {}
+        while off + 16 <= len(self.image):
+            tag, val = struct.unpack_from('<qQ', self.image, off); off += 16
+            if tag == 0: break
+            d.setdefault(tag, val)
+        self.dyn = d
+        strtab = d.get(5); symtab = d.get(6); syment = d.get(11, 24)
+        hashoff = d.get(4)
+        nsyms = 0
+        if hashoff is not None:
+            nsyms = self.u32(hashoff + 4)
+        elif strtab and symtab and strtab > symtab:
+            nsyms = (strtab - symtab) // syment
+        self.symlist = []
+        if symtab is not None and strtab is not None:
+            for i in range(nsyms):
+                o = symtab + i * syment
+                if o + 24 > len(self.image): break
+                nm, info, oth, shn, val, size = struct.unpack_from('<IBBHQQ', self.image, o)
+                e = self.image.find(b'\0', strtab + nm)
+                name = self.image[strtab + nm:e].decode('latin1') if nm else ''
+                self.symlist.append((name, info, shn, val, size))
+                if shn and name and (info & 15) in (1, 2, 0) and val:
+                    self.syms[val] = name
+                    if (info & 15) == 2 and self.in_text(val):
+                        self.funcs.add(val)
+                elif shn == 0 and name:
+                    self.imports.append(name)
+        # relocs pointing into code (vtables, callbacks)
+        for rt, rs in ((7, 8), (0x17, 2)):             # DT_RELA/RELASZ, DT_JMPREL/PLTRELSZ
+            base = d.get(rt); size = d.get(rs, 0)
+            if base is None: continue
+            for o in range(base, base + size, 24):
+                if o + 24 > len(self.image): break
+                r_off, r_info, r_add = struct.unpack_from('<QQq', self.image, o)
+                typ = r_info & 0xFFFFFFFF
+                if typ == 1027 and self.in_text(r_add):        # R_AARCH64_RELATIVE
+                    self.relptrs.add(r_add)
+        # absolute pointers already in .data (rare for NSO, shows up in NRO)
+
+    # ---------------------------------------------------------------- eh_frame
+    def read_enc(self, o, enc, base_for_pcrel=None, datarel=0):
+        if enc == 0xFF: return None, o
+        fmt = enc & 0x0F; app = enc & 0x70
+        if fmt == 0x00:
+            v = self.u64(o); o2 = o + 8
+        elif fmt == 0x01:
+            v, o2 = self.uleb(o)
+        elif fmt == 0x02:
+            v = struct.unpack_from('<H', self.image, o)[0]; o2 = o + 2
+        elif fmt == 0x03:
+            v = self.u32(o); o2 = o + 4
+        elif fmt == 0x04:
+            v = self.u64(o); o2 = o + 8
+        elif fmt == 0x09:
+            v, o2 = self.sleb(o)
+        elif fmt == 0x0A:
+            v = struct.unpack_from('<h', self.image, o)[0]; o2 = o + 2
+        elif fmt == 0x0B:
+            v = self.s32(o); o2 = o + 4
+        elif fmt == 0x0C:
+            v = struct.unpack_from('<q', self.image, o)[0]; o2 = o + 8
+        else:
+            raise ValueError('enc %x' % enc)
+        if app == 0x10: v += o
+        elif app == 0x30: v += datarel
+        return v & 0xFFFFFFFFFFFFFFFF, o2
+
+    def uleb(self, o):
+        r = 0; s = 0
+        while True:
+            b = self.image[o]; o += 1; r |= (b & 0x7F) << s; s += 7
+            if not b & 0x80: return r, o
+
+    def sleb(self, o):
+        r = 0; s = 0
+        while True:
+            b = self.image[o]; o += 1; r |= (b & 0x7F) << s; s += 7
+            if not b & 0x80:
+                if b & 0x40: r -= 1 << s
+                return r, o
+
+    def parse_eh(self, hs, he):
+        if not (0 < hs < he <= len(self.image)): return
+        try:
+            ver, pe, ce, te = self.image[hs:hs + 4]
+            if ver != 1: return
+            o = hs + 4
+            ehf, o = self.read_enc(o, pe, datarel=hs)
+            cnt, o = self.read_enc(o, ce, datarel=hs)
+            cies = {}
+            for i in range(cnt or 0):
+                loc, o = self.read_enc(o, te, datarel=hs)
+                fde, o = self.read_enc(o, te, datarel=hs)
+                r = self.parse_fde(fde, cies)
+                if r: self.fde.append(r)
+        except (struct.error, IndexError, ValueError):
+            pass
+        for s, n in self.fde:
+            if self.in_text(s): self.funcs.add(s)
+
+    def parse_fde(self, o, cies):
+        ln = self.u32(o)
+        if ln in (0, 0xFFFFFFFF): return None
+        cie_ptr = o + 4 - self.u32(o + 4)
+        if cie_ptr not in cies:
+            cies[cie_ptr] = self.parse_cie(cie_ptr)
+        enc = cies[cie_ptr]
+        p = o + 8
+        start, p = self.read_enc(p, enc)
+        rng, p = self.read_enc(p, enc & 0x0F)
+        return (start & 0xFFFFFFFF, rng)
+
+    def parse_cie(self, o):
+        p = o + 8; ver = self.image[p]; p += 1
+        e = self.image.find(b'\0', p); aug = self.image[p:e].decode('latin1'); p = e + 1
+        _, p = self.uleb(p); _, p = self.sleb(p)
+        if ver == 1: p += 1
+        else: _, p = self.uleb(p)
+        enc = 0
+        if aug.startswith('z'):
+            _, p = self.uleb(p)
+            for ch in aug[1:]:
+                if ch == 'R': enc = self.image[p]; p += 1
+                elif ch == 'P':
+                    pe = self.image[p]; p += 1; _, p = self.read_enc(p, pe)
+                elif ch == 'L': p += 1
+        return enc
+
+
+NSO_ZBIC = 1 << 7           # NSO flag: compressed segments use ZBIC (Switch 2 zstd variant) instead of LZ4
+
+
+def unpack_segment(raw, size, flags, path, seg):
+    import zbic
+    if not (flags & NSO_ZBIC or zbic.is_zbic(raw)):
+        return lz4_block(raw, size)
+    try:
+        return zbic.decompress(raw, size)
+    except zbic.Unsupported as e:
+        raise ValueError('%s: segment %d uses ZBIC compression (Switch 2 zstd variant), which is not supported by this '
+                         'Python: %s' % (path, seg, e))
+    except zbic.Error as e:
+        raise ValueError('%s: segment %d uses ZBIC compression (Switch 2 zstd variant) and could not be decoded (%s); '
+                         'the data is damaged or uses a ZBIC variant this engine does not support' % (path, seg, e))
+
+
+def load_nso_data(d, path='<memory>', name=None):
+    if d[:4] != b'NSO0':
+        raise ValueError('%s is not NSO0' % path)
+    flags = struct.unpack_from('<I', d, 0xC)[0]
+    segs = [struct.unpack_from('<III', d, 0x10 + i * 0x10) for i in range(3)]
+    fsz = struct.unpack_from('<III', d, 0x60)
+    bss = struct.unpack_from('<I', d, 0x3C)[0]
+    size = segs[2][1] + segs[2][2]
+    img = bytearray(size)
+    for i, (foff, moff, sz) in enumerate(segs):
+        raw = d[foff:foff + fsz[i]]
+        if flags & (1 << i):
+            raw = unpack_segment(raw, sz, flags, path, i)
+        # a short slice assignment would shrink the image and shift every later segment
+        if len(raw) < sz or moff + sz > size:
+            raise ValueError('%s: segment %d is truncated (damaged file?)' % (path, i))
+        img[moff:moff + sz] = raw[:sz]
+        if flags & (8 << i):
+            h = hashlib.sha256(raw[:sz]).digest()
+            if h != d[0xA0 + i * 0x20:0xC0 + i * 0x20]:
+                raise ValueError('%s: hash of segment %d does not match (damaged file?)' % (path, i))
+    return Module(name or os.path.basename(path), bytes(img), (segs[0][1], segs[0][2]), (segs[1][1], segs[1][2]),
+                  (segs[2][1], segs[2][2]), bss, d[0x40:0x60].rstrip(b'\0'))
+
+
+def nso_for_runtime(d, path='<memory>'):
+    """An NSO as the runtime's loader can read it. The loader (runtime/loader.c) unpacks LZ4 segments only; an NSO whose
+    segments are ZBIC frames (Ocarina of Time: flags 0xff) made it stop with "LZ4 failed in main" although the code was
+    recompiled from the same file. Such an NSO is written into the build with its three segments stored unpacked: the same
+    header (build id, memory layout, hashes), the compression flags cleared, the file offsets and sizes of the stored
+    bytes. Anything else comes back unchanged."""
+    if d[:4] != b'NSO0' or len(d) < 0x100: return d
+    import zbic
+    flags = struct.unpack_from('<I', d, 0xC)[0]
+    segs = [struct.unpack_from('<III', d, 0x10 + i * 0x10) for i in range(3)]
+    fsz = struct.unpack_from('<III', d, 0x60)
+    packed = [bool(flags & (1 << i)) for i in range(3)]
+    if not (flags & NSO_ZBIC or any(packed[i] and zbic.is_zbic(d[segs[i][0]:segs[i][0] + fsz[i]]) for i in range(3))): return d
+    head = bytearray(d[:0x100]); body = bytearray(); at = 0x100
+    for i, (foff, moff, sz) in enumerate(segs):
+        raw = d[foff:foff + fsz[i]]
+        if packed[i]: raw = unpack_segment(raw, sz, flags, path, i)
+        if len(raw) < sz: raise ValueError('%s: segment %d is truncated (damaged file?)' % (path, i))
+        struct.pack_into('<I', head, 0x10 + i * 0x10, at); struct.pack_into('<I', head, 0x60 + i * 4, sz)
+        body += raw[:sz]; at += sz
+    struct.pack_into('<I', head, 0xC, flags & ~(7 | NSO_ZBIC))
+    return bytes(head) + bytes(body)
+
+
+def load_nso(path, name=None):
+    return load_nso_data(open(path, 'rb').read(), path, name)
+
+
+def load_nro_data(d, path='<memory>'):
+    if d[0x10:0x14] != b'NRO0':
+        raise ValueError('%s is not NRO0' % path)
+    size = struct.unpack_from('<I', d, 0x18)[0]
+    segs = [struct.unpack_from('<II', d, 0x20 + i * 8) for i in range(3)]
+    bss = struct.unpack_from('<I', d, 0x38)[0]
+    img = d[:size]
+    m = Module('main', img, segs[0], segs[1], segs[2], bss, d[0x40:0x60].rstrip(b'\0'))
+    m.nro = True
+    m.asset = d[size:]          # icon / nacp / embedded romfs
+    return m
+
+
+def load_nro(path):
+    return load_nro_data(open(path, 'rb').read(), path)
+
+
+def nro_asset(m, which):
+    """icon (0), nacp (1) or romfs (2) from the NRO ASET section"""
+    a = getattr(m, 'asset', b'')
+    if len(a) < 0x38 or a[:4] != b'ASET': return None
+    off, sz = struct.unpack_from('<QQ', a, 0x08 + which * 0x10)
+    return a[off:off + sz] if sz else None
+
+
+def nro_romfs(m):
+    return nro_asset(m, 2)
+
+
+MODULE_ORDER = ['rtld', 'main'] + ['subsdk%d' % i for i in range(10)] + ['sdk']
+
+
+def find_exefs(folder):
+    """game dir (with exefs/ + romfs/) or the exefs dir itself"""
+    for c in (os.path.join(folder, 'exefs'), os.path.join(folder, 'ExeFS'), folder):
+        if os.path.isfile(os.path.join(c, 'main')):
+            return c
+    return None
+
+
+def romfs_nros(romfs):
+    """.nro modules a game maps itself at run time through ldr:ro (super mario party). they get
+    compiled with the rest at fixed bases and the runtime puts each one there when the game loads
+    it (matched by build id)"""
+    out = []
+    if hasattr(romfs, 'walk_files'):
+        for relative, node in romfs.walk_files():
+            if not relative.lower().endswith('.nro') or node.size > 256 << 20: continue
+            data = romfs.read(node)
+            if data[0x10:0x14] != b'NRO0': continue
+            m = load_nro_data(data, romfs.path + '/' + relative)
+            m.name = 'romfs/' + relative.replace('"', '')
+            m.deferred = True
+            out.append(m)
+        return out
+    if not isinstance(romfs, str) or not os.path.isdir(romfs): return out
+    for dp, dn, files in os.walk(romfs):
+        dn.sort()
+        for filename in sorted(files):
+            if not filename.lower().endswith('.nro'): continue
+            p = os.path.join(dp, filename)
+            try:
+                if os.path.getsize(p) > 256 << 20: continue
+                with open(p, 'rb') as fh: hd = fh.read(0x14)
+                if hd[0x10:0x14] != b'NRO0': continue
+                m = load_nro(p)
+            except Exception:
+                continue
+            m.name = 'romfs/' + os.path.relpath(p, romfs).replace('\\', '/').replace('"', '')
+            m.deferred = True
+            out.append(m)
+    return out
+
+
+def captured_nros(mods, folder):
+    """.nro modules the runtime saved in <game>_data/nro/ because the build had no compiled copy (a game that
+    decodes its own code at run time, mario tennis fever). appended after mods at the next free base; a build id
+    already in mods is skipped. -> the modules added"""
+    out = []
+    if not os.path.isdir(folder): return out
+    have = {bytes(m.build_id) for m in mods}
+    base = max((m.base + m.size + PAGE for m in mods), default=CODE_BASE)
+    for filename in sorted(os.listdir(folder)):
+        if not filename.lower().endswith('.nro'): continue
+        try: m = load_nro(os.path.join(folder, filename))
+        except Exception: continue
+        if bytes(m.build_id) in have: continue
+        have.add(bytes(m.build_id))
+        m.name = 'captured/' + filename[:16]
+        m.deferred = True
+        m.base = base; base += m.size + PAGE
+        out.append(m)
+    mods.extend(out)
+    return out
+
+
+def load_program(entry, update=None, embedded_update=True):
+    """-> (modules sorted with bases assigned, npdm bytes, romfs path or bytes).
+    update: a game update in a package of its own (NSP sources only); embedded_update=False builds a combined
+    package's game without the update it brings"""
+    mods = []; npdm = None; romfs = None
+    if update and not (os.path.isfile(entry) and entry.lower().endswith('.nsp')):
+        raise ValueError('a separate update needs the game as an NSP package: its data is patched in place from the '
+                         'two packages. %s is not one' % entry)
+    if os.path.isfile(entry) and entry.lower().endswith('.nro'):
+        m = load_nro(entry); mods = [m]; romfs = nro_romfs(m)
+    elif os.path.isfile(entry):
+        import nup, nsp
+        if nup.is_nup(entry):
+            if update: raise ValueError('a NUP package holds its update already; a separate update cannot be applied to it')
+            package = nup.load(entry)
+            romfs = nup.NupRomfs(package)
+        elif nsp.is_nsp(entry):
+            package = nsp.load(entry, update=update, embedded=embedded_update)
+            romfs = nsp.romfs_of(package)
+        else:
+            raise ValueError('%s is not an NRO, NUP or NSP file' % entry)
+        exefs = {name: reader for name, _, reader in package.exefs()}
+        for name in MODULE_ORDER:
+            if name in exefs:
+                mods.append(load_nso_data(exefs[name](), entry + ':' + name, name))
+        if 'main.npdm' in exefs:
+            npdm = exefs['main.npdm']()
+        if not mods:
+            raise ValueError('%s has no loadable ExeFS modules' % entry)
+    else:
+        ex = find_exefs(entry)
+        if not ex:
+            raise SystemExit('Cannot find exefs/main in %s' % entry)
+        for n in MODULE_ORDER:
+            p = os.path.join(ex, n)
+            if os.path.isfile(p):
+                mods.append(load_nso(p, n))
+        if os.path.isfile(os.path.join(ex, 'main.npdm')):
+            npdm = open(os.path.join(ex, 'main.npdm'), 'rb').read()
+        root = os.path.dirname(ex) if os.path.basename(ex).lower() == 'exefs' else ex
+        for c in ('romfs', 'RomFS'):
+            if os.path.isdir(os.path.join(root, c)): romfs = os.path.join(root, c)
+    mods += romfs_nros(romfs)
+    base = CODE_BASE
+    for m in mods:
+        m.base = base
+        base += m.size + PAGE      # guard page
+    return mods, npdm, romfs
+
+
+def parse_npdm(d):
+    """bits of main.npdm we care about: stack size, priority, core, is64"""
+    r = dict(stack=0x100000, prio=44, core=0, is64=True, aspace=3, title_id=0x0100000000001000, name='Application')
+    if not d or d[:4] != b'META': return r
+    r['is64'] = bool(d[0xC] & 1); r['aspace'] = (d[0xC] >> 1) & 7
+    r['prio'] = d[0xE]; r['core'] = d[0xF]
+    r['stack'] = struct.unpack_from('<I', d, 0x1C)[0] or 0x100000
+    r['name'] = d[0x20:0x30].split(b'\0')[0].decode('latin1')
+    aoff = struct.unpack_from('<I', d, 0x70)[0]
+    if d[aoff:aoff + 4] == b'ACI0':
+        r['title_id'] = struct.unpack_from('<Q', d, aoff + 0x10)[0]
+    return r
+
+
+if __name__ == '__main__':
+    import sys
+    mods, npdm, romfs = load_program(sys.argv[1])
+    for m in mods:
+        print('%-8s base=%010X size=%08X text=%X ro=%X data=%X bss=%X syms=%d funcs=%d fde=%d relptr=%d imports=%d' % (
+            m.name, m.base, m.size, m.text[1], m.ro[1], m.data[1], m.bss, len(m.syms), len(m.funcs), len(m.fde),
+            len(m.relptrs), len(m.imports)))
+    print(parse_npdm(npdm)); print('romfs', romfs if isinstance(romfs, (str, type(None))) else len(romfs))

@@ -1,0 +1,16 @@
+# Nintendo Switch Sports Resort (04008E001F098000), code patches lifted into the generated C (format: gamepatch.py).
+# Our own finding (2026-12-10); nxnative has no patch for this game.
+
+# ---- Model heaps: 4 KB more each ----
+# About 10 s into every start the game crashed reading through a NULL memory pool (adapter_nvnMemoryPoolGetFlags, address 4).
+# The island field loads its Npc_Integration* NPC models; each gets a sead ExpHeap of its size-table entry + 0x1008, made by
+# main+0x186ae0 from this call site (main+0x1864e0, the heap's size in x23). Every model of that family has the same allowance
+# over its file (0x52e18), and its GPU memory manager (main+0x435700 -> main+0x4380c0) carves a 4 KB-aligned 0x5000 chunk and
+# then a 0x4b8 table: the table no longer fits, about 0x68 bytes short (the file's and the chunk's alignment padding). The
+# manager then fails without the game checking, and its buffer setup (main+0x1516e80) gives NVN a NULL pool.
+# Why the console's run fits is not known: every block in the heap is the game's own object, the size table and the code the
+# same. The cut: the call's size argument (mov x0, x23) becomes x23 + 0x1000 (add x0, x23, #0x1000). Every heap made at this
+# site gets 4 KB more (about 800 heaps in the first minutes, ~3 MB); x23 itself, used after the call, is unchanged.
+# Checked in gdb before it was cut: 150 s at 60 FPS with no red line, against the crash at ~10 s in every run without it.
+set modelheap NXRT_MODEL_HEAP_PAD 1
+site modelheap main 3941550A42845731 1864cc aa1703e0 words 914006e0

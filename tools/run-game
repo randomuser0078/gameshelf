@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Launch a recompiled game under a memory limit: run-game <dir/Name> [auto|dedicated|integrated|<vendor:device>|handheld|docked|nvidia|amd] [seconds]
+#   run-ocarina [...same...] [seconds]      (OCARINA_AUTO=1 run-ocarina nvidia: hands-free to the first scene)
+# The graphics chip comes from tools/gpus.py (2026-12-03), which asks Vulkan what this PC really has:
+# auto (default) = the only chip that can run games, else the dedicated one when plugged in (or a desktop), the integrated one on battery;
+# dedicated / integrated = that kind; <vendor:device> = that chip (gpus.py list shows them); handheld / docked = the integrated / dedicated
+# chip with the game in that console mode (a Switch 2 off / on its dock); nvidia / amd = the old names for dedicated / integrated.
+# On an integrated chip the game runs handheld unless SWR_DOCKED says otherwise.
+# Before the game starts, gameshelf-recomp/tools/prelaunch.py puts the newer runtime in (the old one kept as <Name>.prev-<md5>) and
+# snapshots <Name>_data/save into <Name>_data/save-snapshots/ (the last 10). A game that fails within 20 s of a runtime swap goes back to
+# the old runtime. The exit code is the game's (it was always 0 before 2026-11-30: Game Shelf never saw a crash).
+# seconds = stop automatically after this long (0/omitted = run until closed).
+# Memory, so a leak can't freeze the laptop (upstream has no memory cap on Linux):
+#   - the game runs in a cgroup with MemoryMax=$GAME_MEM (default 22G). Memory the NVIDIA driver allocates (memory pools, host-visible
+#     buffers: most of what the game uses) is NOT charged there, so that cap alone misses it;
+#   - so a watchdog also stops the game (SIGINT, then SIGTERM after 15 s; never SIGKILL) when the system's MemAvailable falls below
+#     $GAME_MIN_AVAIL_MB (default 3072) or the game's PSS passes $GAME_MEM.
+# Each run writes <Name>.log (overwritten) and mem-<gpu>-<time>.txt every 2 s:
+#   "<time> <PSS> MB pss | cg <cgroup charge> MB | avail <MemAvailable> MB | rss <RSS> MB"
+# PSS (smaps_rollup) is the game's real RAM; RSS counts pages mapped twice (guest address + driver address) and overstates it
+# (Star Fox 2026-11-26: RSS 21.7 GB, cgroup 2.6 GB, smaps Rss 13.9 / PSS 8.7 GB).
+set -u
+game="$1"; shift; dir="$(cd "$(dirname "$game")" && pwd)"; name="$(basename "$game")"
+gpu="${1:-auto}"; secs="${2:-0}"; cap="${GAME_MEM:-22G}"; min_avail="${GAME_MIN_AVAIL_MB:-3072}"
+# the two console modes (2026-11-28) also say the chip: docked = the dedicated one, handheld = the integrated one
+case "$gpu" in handheld) export SWR_DOCKED=0 ;; docked) export SWR_DOCKED=1 ;; esac
+
+# b45: the game's folder layout (the rule of tools/gamepaths.py and runtime/game_paths.h). Layout 2 = the program is in a folder named
+# Game that holds a file "layout" saying 2: settings in ../Settings, logs and this script's own files (memory log, input recordings)
+# in ../Logs, which is also the game's working folder. Anything else = layout 1: all of it beside the program, as before.
+settings="$dir"; logs="$dir"
+if [ "$(basename "$dir")" = Game ] && [ "$(head -n 1 "$dir/layout" 2>/dev/null | tr -d ' \t\r')" = 2 ]; then
+  root="$(dirname "$dir")"; settings="$root/Settings"; logs="$root/Logs"; mkdir -p "$settings" "$logs"
+fi
+
+# per-game switches (NXRT_VK_*, SWR_*): <Name>.env with the game's settings, plain VAR=value lines (2026-11-30)
+if [ -f "$settings/$name.env" ]; then set -a; . "$settings/$name.env"; set +a; echo "run-game: switches from $name.env: $(grep -v '^#' "$settings/$name.env" | tr '\n' ' ')"; fi
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"   # tools/: prelaunch.py and report.py live next to this script
+# the Python every tool here runs on (tools/swr-python: SWR_PYTHON, the bundled <repo>/python, python3 3.14+; 2026-12-02). Exported:
+# the runtime starts the live shader translator with it (nvn_hook.c SWR_PYTHON) and runs report.py through SWR_REPORT_CMD
+if ! py="$("$here/swr-python")"; then
+  echo "run-game: the game was not started: it needs Python 3.14 or newer for its shader translator and launch steps (above)" >&2
+  exit 3
+fi
+export SWR_PYTHON="$py"
+
+# The graphics chip (tools/gpus.py, 2026-12-03): the chips Vulkan really has here, asked once and cached (a driver update asks again),
+# never a software renderer. auto = the only one, else the dedicated one plugged in / the integrated one on battery; dedicated,
+# integrated, a chip's vendor:device, or the old nvidia/amd/docked/handheld. Only that chip's driver is loaded (VK_DRIVER_FILES) and the
+# runtime makes its device on it (NXRT_VK_DEVICE). The chip is noted in <Name>_nvn/played-on.json: the background catch-up prepares
+# its pipelines after the game was played on it. If the question fails, Vulkan picks as it always did (and the runtime says why it can't)
+if chip="$("$py" "$here/gpus.py" env "$gpu" --record "$dir/$name")"; then
+  eval "$chip"
+  echo "run-game: graphics chip: $SWR_GPU_NAME ($SWR_GPU_KIND, setting $gpu)"
+  # handheld on an integrated chip unless the player chose (a Switch 2 off its dock renders for its own 1080p screen; lighter)
+  [ "$SWR_GPU_KIND" = integrated ] && export SWR_DOCKED="${SWR_DOCKED:-0}"
+else
+  [ -n "$chip" ] && eval "$chip"
+  echo "run-game: no graphics chip chosen (setting $gpu): Vulkan picks"
+  unset VK_DRIVER_FILES NXRT_VK_DEVICE
+fi
+[ -n "${SWR_DOCKED:-}" ] && echo "run-game: $( [ "$SWR_DOCKED" = 1 ] && echo docked || echo handheld ) mode"
+prelaunch="$here/prelaunch.py"
+swapped=0
+if [ -f "$prelaunch" ] && [ "${SWR_PRELAUNCH:-1}" = 1 ]; then   # SWR_PRELAUNCH=0: runtime_check.py runs a runtime as it is
+  pre="$("$py" "$prelaunch" "$dir/$name")"; [ -n "$pre" ] && echo "$pre"
+  case "$pre" in *"runtime updated"*) swapped=1 ;; esac
+fi
+# the shader translator this game's runtime passed its check with (a sealed copy in $SWR_GAMES/translators/<hash>, tools/translator.py);
+# none recorded or not intact = the copy in the game's folder. Set by hand (or by runtime_check) = kept (2026-12-01)
+if [ -z "${SWR_NXSHADER:-}" ] && [ -f "$prelaunch" ]; then
+  tr="$("$py" "$prelaunch" "$dir/$name" --translator)"
+  echo "$tr" | grep -v '^SWR_NXSHADER='
+  trdir="$(echo "$tr" | sed -n 's/^SWR_NXSHADER=//p')"; [ -n "$trdir" ] && export SWR_NXSHADER="$trdir"
+fi
+
+# the cap in MB (22G, 22000M, or MB)
+case "$cap" in
+  *[Gg]) cap_mb=$(( ${cap%[Gg]} * 1024 )) ;;
+  *[Mm]) cap_mb=${cap%[Mm]} ;;
+  *)     cap_mb=$cap ;;
+esac
+
+memlog="$logs/mem-${SWR_GPU_KIND:-$gpu}-$(date +%H%M%S).txt"
+stopnote="$memlog.stopped"
+# every session records its pad input per guest frame (runtime 2026-11-25+, svc_hid.c), so a spot the player reached can be replayed:
+#   SWR_INPUT_REPLAY=<dir>/inputs/<file> [SWR_INPUT_REPLAY_EXIT=1] run-game ...   (SWR_INPUT_RECORD= to turn recording off)
+if [ -z "${SWR_INPUT_REPLAY:-}" ] && [ -z "${SWR_INPUT_RECORD+x}" ]; then
+  mkdir -p "$logs/inputs"; export SWR_INPUT_RECORD="$logs/inputs/$name-$(date +%Y%m%d-%H%M%S).txt"
+fi
+export SWR_INPUT_CLOCK="${SWR_INPUT_CLOCK:-frames}"
+# SDL (audio) otherwise turns SIGINT/SIGTERM into a quit event that the runtime never reads: the game ignored both, and every timed run
+# ended in timeout's SIGKILL (exit 137). With SDL's handlers off, SIGINT (timeout, the watchdog, Ctrl+C) stops the game at once
+export SDL_NO_SIGNAL_HANDLERS="${SDL_NO_SIGNAL_HANDLERS:-1}"
+# F12 / the controller's Capture button / swrctl report: the runtime writes <dir>/reports/<Name>-<time>/ and runs this to add the rest
+# (log and frame times of the last 60 s, inputs, memory, settings, versions); a game that ends with an error gets a crash report (2026-11-30)
+report="$here/report.py"
+[ -f "$report" ] && export SWR_REPORT_CMD="${SWR_REPORT_CMD:-$(printf '%q %q' "$py" "$report")}"   # run by sh: quoted
+
+# memory log + watchdog
+( stopping=0
+  while sleep 2; do
+    pid=$(pgrep -n -x "${name:0:15}") || continue   # the kernel keeps 15 characters of a name: MarioTennisFever was never watched (2026-11-30)
+    pss=$(awk '/^Pss:/{print int($2/1024)}' "/proc/$pid/smaps_rollup" 2>/dev/null)
+    rss=$(awk '/^VmRSS:/{print int($2/1024)}' "/proc/$pid/status" 2>/dev/null)
+    cgp=$(cut -d: -f3 "/proc/$pid/cgroup" 2>/dev/null)
+    cg=$( [ -n "$cgp" ] && [ -r "/sys/fs/cgroup$cgp/memory.current" ] && echo $(( $(cat "/sys/fs/cgroup$cgp/memory.current") / 1048576 )) )
+    avail=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)
+    [ -z "$pss" ] && continue
+    echo "$(date +%T) ${pss} MB pss | cg ${cg:-?} MB | avail ${avail} MB | rss ${rss:-?} MB"
+    why=""
+    [ "$avail" -lt "$min_avail" ] && why="system memory available ${avail} MB < ${min_avail} MB"
+    [ "$pss" -gt "$cap_mb" ] && why="game PSS ${pss} MB > ${cap_mb} MB"
+    if [ -n "$why" ] && [ $stopping = 0 ]; then
+      stopping=1; echo "$(date +%T) WATCHDOG: $why -> SIGINT to $name ($pid)" | tee "$stopnote" >&2
+      kill -INT "$pid" 2>/dev/null
+      ( sleep 15; kill -0 "$pid" 2>/dev/null && { echo "$(date +%T) WATCHDOG: still running after 15 s -> SIGTERM" >&2; kill -TERM "$pid"; } ) &
+    fi
+  done ) > "$memlog" &
+mon=$!
+trap 'kill $mon 2>/dev/null' EXIT
+
+cmd=(systemd-run --user --scope -q -p MemoryMax="$cap" -p MemorySwapMax=0 --working-directory="$logs" "$dir/$name")
+# OCARINA_AUTO=1: press A every 8 s from 40 s to 160 s (title screen and opening cutscene), so the first scene is reached hands-free (~3.5 min)
+if [ "${OCARINA_AUTO:-0}" = 1 ]; then s=$(for t in $(seq 40000 8000 160000); do printf '%s:1,' "$t"; done); cmd+=("--script=${s%,}"); fi
+t_start=$(date +%s)
+if [ "$secs" -gt 0 ]; then timeout -s INT -k 5 "$secs" "${cmd[@]}"; else "${cmd[@]}"; fi
+rc=$?
+if ! { [ $rc = 0 ] || [ $rc = 124 ] || [ $rc = 130 ] || [ $rc = 143 ]; } && [ -f "$report" ]; then
+  "$py" "$report" --crash "$dir/$name" --rc "$rc" --since "$t_start"
+fi
+if [ $swapped = 1 ] && [ $(( $(date +%s) - t_start )) -lt 20 ] && ! { [ $rc = 0 ] || [ $rc = 124 ] || [ $rc = 130 ] || [ $rc = 143 ]; }; then
+  "$py" "$prelaunch" "$dir/$name" --rollback
+fi
+echo "exit code $rc  (124 = time limit reached, 130 = SIGINT (watchdog / Ctrl+C), 143 = SIGTERM, 137 = SIGKILL: the ${cap} cgroup limit or a stop that hung)"
+[ -e "$stopnote" ] && echo "stopped by the memory watchdog: $(cat "$stopnote")"
+echo "peak PSS: $(sort -k2 -n "$memlog" | tail -1)   log: $logs/$name.log   memory: $memlog"
+exit $rc

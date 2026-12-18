@@ -1,0 +1,6 @@
+#!/bin/sh
+# Refuses a commit that would record game data, console keys or generated game code (tools/content_guard.py, checklist d7).
+# Installed per clone with: git config core.hooksPath tools/hooks
+root="$(git rev-parse --show-toplevel)" || exit 1
+py=python3; command -v "$py" >/dev/null 2>&1 || py="$root/python/bin/python3"
+exec "$py" "$root/tools/content_guard.py" --staged

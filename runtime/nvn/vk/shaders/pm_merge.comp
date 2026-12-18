@@ -1,0 +1,15 @@
+#version 460
+// The write-back of a placed pool's VRAM mirror after a dispatch (vk_mem.c pm_merge): of the range the shader could write, only the words that differ
+// from the copy taken before it go into the placed buffer (guest memory), so the CPU's own writes to the rest of the range are kept and the bus carries
+// only what changed. The idea is mkw-recomp's mirror_merge.comp (MIT); this shader is written for this project.
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RO { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer WO { uint w[]; };
+layout(push_constant) uniform P { RO base; RO cur; WO dst; uint n; uint stride; } p;
+void main() {
+    for (uint i = gl_GlobalInvocationID.x; i < p.n; i += p.stride) {
+        uint v = p.cur.w[i];
+        if (v != p.base.w[i]) p.dst.w[i] = v;
+    }
+}

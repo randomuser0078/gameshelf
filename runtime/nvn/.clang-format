@@ -1,0 +1,3 @@
+# c10: not formatted (upstream or vendored code, kept as its source has it): see tools/format_runtime.py
+DisableFormat: true
+SortIncludes: Never

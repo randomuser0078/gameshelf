@@ -1,0 +1,5 @@
+stb_truetype.h v1.26 (public domain / MIT, see the end of the file), by Sean Barrett. Unedited.
+Used by runtime/overlay.c to draw the in-game overlay's text (FPS counter, pause menu, keyboard).
+Copied 2026-12-06 from a local reference checkout (ProjectReLink third_party/stb, commit 16cba084), which carries the upstream
+file from github.com/nothings/stb unchanged. Nothing downloaded.
+sha256 ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab  stb_truetype.h

@@ -1,0 +1,28 @@
+# c10 (2026-12-09): the runtime's own C files (tools/format_runtime.py lists them). Close to how the code was already written
+# (2-space indent, no space before parentheses, long lines), one statement per line. Never reorders includes, never rewraps
+# comments or splits strings: a format pass must leave the compiled runtime byte-for-byte the same (format_runtime.py --prove).
+BasedOnStyle: LLVM
+IndentWidth: 2
+ContinuationIndentWidth: 4
+ColumnLimit: 132
+UseTab: Never
+PointerAlignment: Left
+SpaceBeforeParens: Never
+SortIncludes: Never
+IncludeBlocks: Preserve
+ReflowComments: false
+BreakStringLiterals: false
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+AllowShortEnumsOnASingleLine: true
+IndentCaseLabels: true
+AlignTrailingComments:
+  Kind: Leave
+AlignConsecutiveMacros: None
+AlignEscapedNewlines: Left
+MaxEmptyLinesToKeep: 2
+KeepEmptyLines:
+  AtStartOfBlock: false

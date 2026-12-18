@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Known issues
+    url: https://github.com/randomuser0078/gameshelf/blob/main/docs/KNOWN_ISSUES.md
+    about: Check here first; what is listed does not need a report.

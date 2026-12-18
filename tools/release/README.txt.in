@@ -1,0 +1,20 @@
+Game Shelf {version} for Linux (x86-64)
+
+Turns Switch and Switch 2 games you dumped from your own console into native Linux games, and keeps them as
+cases on a shelf. No games, keys or firmware are included. An independent project, not affiliated with or
+endorsed by Nintendo.
+
+Start     ./gameshelf.sh          (the AppImage download: mark the file executable, then run it)
+First     recomp/docs/INSTALL.md  what your PC needs, the first-run steps, adding a game
+Needs     a 64-bit processor with AVX2, NVIDIA or AMD graphics with Vulkan 1.3, 16 GB of memory,
+          glibc 2.35 or newer, gcc, SDL2, a desktop with X11 or XWayland
+Games     recomp/docs/COMPATIBILITY.md lists what was checked, recomp/docs/KNOWN_ISSUES.md what does not work yet
+Update    download the new release and start it: your games and saves stay in the Game Shelf folder
+Remove    UNINSTALL.md
+Changes   CHANGELOG.md            Safety: SECURITY.md
+Verify    sha256sum -c SHA256SUMS (in this folder)
+Licence   AGPL-3.0 with the terms in NOTICE.txt (LICENSE.txt); the launcher is MIT (gameshelf/LICENSE);
+          everything else that is inside: recomp/docs/THIRD_PARTY.md. The source is in recomp/.
+Credits   Based on SwitchRecomp by MZ Labs and the Switch2RECOMP-turbo fork by ChrisColeTech (NOTICE.txt).
+Problems  https://github.com/randomuser0078/gameshelf/issues (new releases: https://github.com/randomuser0078/gameshelf/releases)
+Built     BUILD-INFO.md says from which commits and with what.

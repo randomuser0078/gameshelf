@@ -1,0 +1,75 @@
+dmsh_xlate in this folder: how it was built (source 2026-11-23; a native executable since 2026-12-02)
+
+Source: nxnative (https://github.com/seedds/nxnative, MIT, (c) seedds), commit 3f37dd3d (2026-11-23):
+  dm/gfx/tools/dmsh_xlate          the tool (Program.cs, dmsh_xlate.csproj)
+  dm/third_party/ryujinx           the shader translator it builds on (Ryujinx.Graphics.Shader, Ryujinx.Common,
+                                   Spv.Generator; MIT), with nxnative's changes
+The build before this one was nxnative commit 1a410e6e5 (2026-11-07); a copy of it is kept in
+~/Projects/s2r-builds/research/xlate-bin-1a410e6e5 (local, not in the repo). 52 translator commits in between, among
+them 128-bit raw global loads as one vector load (04419bc2, 3376af3c), dead-code removal no longer dropping a
+coordinate of a multi-output instruction, loop-exit subgroup blocks (ad8bca6c), 40-bit global address displacements
+(d20e9e7e), the raw lookup's search built once per shader (43e816d8) and its span fast path (736a2ecb), and many
+Ampere ALU exactness fixes (IADD3 carries, LEA, HFMA2, I2F/F2F rounding, PRMT, VABSDIFF, IDP).
+
+Our changes on top: s2r-xlate.patch in this folder (git diff against 3f37dd3d):
+1. GlobalToStorage.cs TryGenerateRawStorageOp, the "if (writes)" block: the write log of raw global memory stays the
+   hash set of guest pages (address >> 12) of nxnative 9507c221c (GmemLogLog2 = 10, GmemLogProbes = 8), the slot read
+   before the compare-and-swap. nxnative logs a bitmap of pool table entries; a Vulkan host that mirrors pools copies
+   back what a shader wrote, and a page is what it can afford to copy.
+2. Program.cs: TranslationFlags.MetalUniformBounds / MetalBufferImageBias / MetalStorageBounds only with the job key
+   "host_bounds": true. nxnative sets them for every shader; they need host tables in c[25..27] (uniform sizes,
+   buffer-texture bias, storage lengths) that the Vulkan host does not build. Off = the translator's output before them.
+3. Program.cs (2026-12-03): SHA-256 (for --source-sha and the Tears of the Kingdom vertex-shader match) by its own FIPS 180-4
+   code (class Sha256 at the end of Program.cs) instead of System.Security.Cryptography, which on Linux loads the system's
+   OpenSSL the first time it hashes: on a Debian 12 desktop without libssl3 the translator aborted ("No usable version of libssl
+   was found") and no vertex shader could be translated. Checked: the 5 NIST example vectors, every length 0..4200 and all 4206
+   dumped shader files against .NET's SHA256 (s2r-builds/research/sha256-test); the Debian 12 sandbox (no libssl) translates
+   with it; then every game's cache re-made and compared (research/native-translator-2026-12-02.md). New --source-sha
+   623520ffcef8f9c2 (the source changed), so a new chain.
+
+4. (2026-12-16, e15) the translator part of six later nxnative fixes (MIT, (c) seedds), applied in date order onto 3f37dd3d +
+   the changes above (the dm/third_party/ryujinx and dm/gfx/tools/dmsh_xlate parts only):
+     48c1154d  UIMAD.WIDE writes its carry out to the uniform predicate (PR #1548)
+     a7df99f8  per-location interpolation kept on indexed fragment inputs (PR #3408)
+     b1c87155  conditional branches whose target phis differ are kept
+     a167b5ec  Maxwell FMUL / FFMA .FMZ applied (its 5cf95dde FlushDenormalForCompare helper left out)
+     a863179c  per-thread HMMA.16816 f16 accumulators rounded per block of 8 (PR #2067)
+     3100a2a0  Ampere BRX targets chained like Maxwell (#4096)
+   Same --source-sha (the embedded Program.cs + csproj did not change); the chain changes through the binary's hash.
+   Checked: every shader of the 8 games' caches translated again (0 failures; 27,416 of 195,511 changed, BRX most of them);
+   every changed module passes spirv-val (4 that do not were already invalid before); s2r-builds/research/e15/e15-notes.md.
+
+Host side (runtime/nvn/vk/vk_mem.c vkm_gmem_table): each pool table entry's word 7 holds the byte span when the range
+lies in one 4 GiB window (0 otherwise, which always takes the search), as nxnative's nvn_mtl.m gmem_map.
+
+Checked before installing: 312 Ocarina shaders (the cloud, terrain and culling ones plus 300 random) with the old and
+this translator: bindings, capabilities and nxs_spv edits identical; spirv-val failures the same 2 as before.
+
+Build (the .NET 10 SDK, unpacked in ~/.local/share/dotnet-sdk; needs clang and zlib for the native link). Since 2026-12-02
+a NativeAOT build, as nxnative itself publishes it (its csproj: PublishAot=true, "so running it needs no .NET"): one Linux
+x86-64 executable, dmsh_xlate (4.5 MB, needs only glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35, SteamOS 3 and newer).
+Nobody who runs the games needs .NET any more; tools/nxshader/nxs_front.py runs it directly (and a folder with only
+dmsh_xlate.dll still runs as before, with dotnet).
+  git -C <nxnative> worktree add <dir> 3f37dd3d && cd <dir> && git apply <this folder>/s2r-xlate.patch
+  cd dm/gfx/tools/dmsh_xlate
+  DOTNET_ROOT=~/.local/share/dotnet-sdk ~/.local/share/dotnet-sdk/dotnet publish -c Release -r linux-x64 -p:InvariantGlobalization=true -o <out>
+and from <out> only dmsh_xlate (dmsh_xlate.dbg, its debug symbols, is left out).
+InvariantGlobalization (2026-12-02, same day): without it the executable needs the system's ICU library (libicu) and refuses
+to start where there is none ("Couldn't find a valid ICU package"), as on a stock Ubuntu 24.04 base in the clean-machine test
+(s2r-builds/research/clean-env). Invariant mode also makes any number or text formatting the same whatever the user's language
+(a German locale writes 1,5 for 1.5). Same --source-sha; 7000 sampled shaders byte-identical to the caches, then every game's
+cache re-made and compared again (research/native-translator-2026-12-02.md).
+
+Checked before installing (2026-12-02): the worktree's framework-dependent build was first rebuilt and found byte-identical
+to the DLLs shipped here until then (so the source is exactly theirs); the native build reports the same --source-sha
+(46f143bc22008222) and translated 7000 shaders (1000 from each of the 7 games' dumps) byte-identical to the caches the
+.NET build had made (a control run of the .NET build through the same harness: 2100 of 2100 identical). Then every game's
+cache was re-translated with it and compared with the old one (see s2r-builds/research/native-translator-2026-12-02.md).
+The macOS universal dmsh_xlate that came with nxnative's bin folder (unused here) is gone, replaced by this one.
+
+The executable carries, compiled in (each was a DLL here before): the .NET runtime libraries (MIT, (c) .NET Foundation and
+Contributors: LICENSE-dotnet.txt, THIRD-PARTY-NOTICES-dotnet.txt from SDK 10.0.404), Humanizer.Core 3.0.10 (MIT, (c) .NET
+Foundation and Contributors), Microsoft.IO.RecyclableMemoryStream 3.0.1 (MIT, (c) Microsoft Corporation), System.CodeDom
+4.4.0 (MIT, (c) Microsoft Corporation), Gommon 2.8.1.2 (MIT, (c) Evan Husted: LICENSE-Gommon.txt) and MsgPack.Cli 1.0.1
+(Apache-2.0, (c) FUJIWARA, Yusuke: LICENSE-MsgPack-Apache-2.0.txt). Ryujinx and nxnative: LICENSE-Ryujinx.txt,
+LICENSE-nxnative.txt.

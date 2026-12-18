@@ -1,0 +1,11 @@
+The AppImage type-2 runtime is the small program at the head of the .AppImage download (it mounts the image and starts
+Game Shelf). It is used unmodified, as built by its project:
+
+  https://github.com/AppImage/type2-runtime  (the "continuous" release's runtime-x86_64, fetched 2026-12-15)
+  sha256 617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  (tools/release/pins.json, appimage_runtime)
+
+It is a static program and names what it contains (run the AppImage with --appimage-help): the runtime itself (MIT),
+musl libc (MIT), libfuse (LGPL-2.1), squashfuse (BSD-2-Clause), libzstd (BSD-3-Clause) and zlib (zlib). Their licence
+texts are the files beside this one, as published by each project on 2026-12-18. The sources are those projects' own
+repositories; the runtime's build scripts (in its repository) name the versions it was built from.
+The tar.gz download does not contain this program.

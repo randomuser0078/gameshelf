@@ -1,0 +1,17 @@
+/build/
+/build-b14/
+/pkgbuild/pkg/
+/pkgbuild/src/
+*.pkg.tar.*
+# the room renders use the paid Stylized Home Interior Kit: never in git or a release (the black stage doesn't use them).
+# The case renders (tools/case-skin.py: our own shapes, a CC0 HDRI) and layout.js are kept.
+/src/generated/room-*.png
+
+# Kept on disk, never in git (they would block publishing later, see the release checklist):
+# box art and screenshots copied from the web, cover pictures per title id
+/known-art/*/cover.*
+/known-art/*/shot.*
+/known-art/*/label.*
+# renders of the paid Blender room kit (src/generated is already ignored above)
+/docs/screenshot.png
+/build-tests/

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Renders the room (tools/scene.py) and the plastic of the game cases
+# (tools/case-skin.py) into src/generated. Needs Blender, the Poly Haven
+# assets (downloaded on first use) and the Stylized Home Interior Kit
+# (GAMESHELF_KIT, a .blend bought from Superhive). A few minutes on a GPU.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+ASSETS="${GAMESHELF_ASSETS:-$HOME/Projects/gameshelf-art/polyhaven}"
+
+python3 -I "$ROOT/tools/fetch-assets.py" "$ASSETS"
+SCENE_KIT="${GAMESHELF_KIT:-$HOME/Projects/gameshelf-art/stylized-kit/Stylized_Interior_Kit.blend}" \
+    blender -b --factory-startup --python "$ROOT/tools/scene.py" -- "$ASSETS" "$ROOT/src/generated" "$@"
+blender -b --factory-startup --python "$ROOT/tools/case-skin.py" -- "$ASSETS" "$ROOT/src/generated" "$@"
+echo "Rendered into $ROOT/src/generated"

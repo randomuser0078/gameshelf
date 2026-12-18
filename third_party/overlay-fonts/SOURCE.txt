@@ -1,0 +1,4 @@
+The in-game overlay's fonts (runtime/overlay_fonts.h): Noto Sans Medium and Bold (Noto fonts by Google, release 2026.10.01,
+github.com/notofonts/latin-greek-cyrillic), cut to the Latin range by tools/make_overlay_fonts.py (fontTools) on 2026-12-06
+from Game Shelf's bundled copies (gameshelf fonts/SOURCE.txt: Arch's noto-fonts 1:2026.10.01-1, files unedited).
+License: SIL Open Font License 1.1 (OFL.txt). The cut is a Modified Version; Noto declares no Reserved Font Name.

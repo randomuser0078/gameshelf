@@ -1,0 +1,23 @@
+spirv-opt and spirv-val in this folder: how they were built (2026-12-02)
+
+What they do here: spirv-opt rewrites each vertex shader for nxshader's integer-input analysis (nxshader.ssa_copy); spirv-val
+checks translated shaders when asked. Bundled so a new PC needs no SPIRV-Tools installed (checklist a4 / a8). The tools
+use these first after NXSHADER_TOOLS (s2r_paths.spirv_tool).
+
+Source (Apache-2.0, LICENSE-SPIRV-Tools-Apache-2.0.txt; headers: LICENSE-SPIRV-Headers.txt):
+  KhronosGroup/SPIRV-Tools    tag vulkan-sdk-1.4.363.0, commit ef96ed763b43b59b33b31b362f09a02b729fa1c9 (2026-09-10)
+  KhronosGroup/SPIRV-Headers  tag vulkan-sdk-1.4.363.0, commit 496543121ce6419f23d6fa5d7194ba66c36212d2 (2026-08-26)
+  The same version as Arch's spirv-tools 1:1.4.363.0, which made the shader caches before this. No changes.
+
+Built in an older Linux, so they run on most distributions: a stock Ubuntu 22.04.5 base (glibc 2.35; the tarball checked
+against Ubuntu's SHA256SUMS) in a bubblewrap sandbox, its own gcc 11.4.0 and cmake 3.22.1 from Ubuntu's archive, network off
+for the build. Scripts: build-run-tools.sh (the sandbox) and build-inside-tools.sh (the steps). cmake Release, Ninja,
+SPIRV_SKIP_TESTS=ON, static libraries, -static-libstdc++ -static-libgcc, stripped. They need only libc, libm and the
+loader, and glibc 2.34 or newer (objdump -T).
+
+  sha256  1fa0e994e2b8b13254fa1be667d515a7802c2fc9451e3147e5f3beb7aa0f5418  spirv-opt
+  sha256  718a8d2d2e770c704ba609aa77a5874266a72b62387070780df7461babb040a5  spirv-val
+
+Checked: inside Ubuntu 22.04 with no system SPIRV-Tools and the network off, 300 Ocarina vertex shaders went through the
+repository's translator with these: 300 translated, 300 byte-identical to the real cache, no integer-input answer different
+(s2r-builds/research/old-build/verify-spirv.sh).

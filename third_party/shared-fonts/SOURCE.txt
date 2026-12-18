@@ -1,0 +1,8 @@
+Stand-in Switch system fonts (FontStandard.ttf and the rest). The runtime gives a game these when it asks for the console's
+shared fonts (runtime main.c fonts_fill reads <game>_data/fonts/<name>.ttf; Add Game copies them there).
+
+Made 2026-11-24 from Noto Sans (NotoSans-Regular.ttf, types 0-4, unhinted cuts; no CJK glyphs in the source) and Noto Sans Bold
+(the button-icon font, FontNintendoExtended.ttf), from Arch's noto-fonts 1:2026.10.01, with nxnative dm/tools/make_shared_fonts.py
+and make_ext_font.py. Bundled here 2026-12-02 so a new PC has them (before, they existed only in one PC's games folder).
+
+License: SIL Open Font License 1.1 (OFL.txt), as the Noto fonts they were cut from. No Reserved Font Name.

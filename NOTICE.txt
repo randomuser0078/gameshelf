@@ -1,0 +1,120 @@
+SwitchRecomp
+Copyright 2026 MZ Labs
+Discord: https://discord.gg/gdRaXmBTY
+
+SwitchRecomp is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License version 3 (LICENSE.txt), with
+the additional terms below.
+
+ADDITIONAL TERMS (section 7 of the GNU AGPL v3)
+Under section 7(b), anyone who conveys SwitchRecomp, a modified version, a fork
+or a work based on it has to preserve these legal notices and author
+attributions:
+
+1. The SwitchRECOMP startup screen. The recompiler and every game built with
+   SwitchRecomp show it when they start: the SwitchRECOMP logo and the notice
+   "SwitchRECOMP (c) 2026 MZ Labs" on a black screen. It has to stay, shown
+   at startup, with the logo and the notice unchanged and readable. It is the
+   Appropriate Legal Notices of section 5(d) for these programs' interfaces.
+2. This NOTICE file and the copyright line above.
+3. The credit "SwitchRecomp by MZ Labs" in a place users can see (README,
+   credits, about box, release page or video description).
+
+This license covers the SwitchRecomp code (the recompiler, the runtime, the GUI
+and the scripts). It does not cover the bundled third-party components, which
+keep their own licenses (listed in this file and in docs/THIRD_PARTY.md), and it does not cover any game.
+Games, keys and firmware are not included and remain the property of their
+owners.
+
+Some fixes came from the SwitchRecomp fork by Mythrax-ZS under the Apache
+License 2.0. Those parts keep that license's notice and are distributed here
+as part of the AGPL v3 work.
+
+Background music decoders: dr_wav/dr_mp3 by David Reid and stb_vorbis by
+Sean Barrett and contributors. Their licenses are retained in tool/audio_decode/.
+Windows tool build libraries: SDL2, SDL2_image, SDL2_ttf (including FreeType and
+HarfBuzz); copyright/license notices are retained under tool/deps/.
+
+Switch 2 graphics: the task/mesh pipeline emulation (runtime/gpu_gl.c mesh_run, the ISBE handling in sm86.c and
+shader.c) follows the stage buffer layout and register fields documented by the Eden Emulator Project and its
+Eglantine nx2 branch (GPL-3.0-or-later, https://git.eden-emu.dev/eden-emu/eden). Thanks to both projects. Several
+shader fixes were checked against their behavior too. Field positions of Ampere instructions come from Mesa's NAK
+encoder (MIT).
+
+The Ampere instructions added in fix36 (F2IP, IMAD.WIDE, MUFU.TANH, LDGSTS, TXD, BRA.U, textures with the handle in
+a uniform register, TLD4 with per-tap offsets) and the rule for sizing global buffers behind bare pointers follow the
+behavior described by Lichii's nx2 branch (GPL-3.0-or-later) and its instruction tests; the code here is written
+from that description, not copied. Thanks to Lichii. The Ocarina of Time resolution patch (nxloader.py) is the
+offset and words from Lichii's built-in patch list. fix37's geometry stage handling (OUT, ISBERD, LEPC, the exit
+handler) follows the same notes. The ARMv8.2/8.3 instructions follow the ARM Architecture Reference Manual; qemu was
+only used as a test oracle, none of its code is included.
+
+Vulkan renderer (renderer=vulkan): runtime/nvn draws the game's NVN calls with Vulkan, on Windows and Linux. It is based
+on nxnative (https://github.com/seedds/nxnative, MIT, (c) seedds) and pokopia-native
+(https://github.com/xFractals/pokopia-native, MIT, (c) the pokopia-native contributors), by way of a Switch2Recomp fork
+(AGPL v3, part of this work). Their licences are in runtime/nvn/third_party. runtime/nvn/vk/third_party holds
+astc-encoder (Apache-2.0), bc7enc_rdo (MIT or Unlicense), stb_dxt by Sean Barrett (public domain or MIT) and RenderDoc's
+renderdoc_app.h ((c) Baldur Karlsson, MIT), each with its licence text.
+
+Its shaders are translated while the game runs by tools/nxshader: nxs_live.py (SwitchRecomp), the nxs_*.py and dmsh_*.py
+scripts (from the same fork, porting parts of nxnative, MIT) and xlate_bin, nxnative's dmsh_xlate built on Ryujinx's
+shader translator (https://github.com/Ryubing, MIT). Their licences are in tools/nxshader/xlate_bin.
+tools/nxshader/nxs_prebuild.py, which finds the shaders in the game's files when the game is built, takes its scanning
+rules from nxnative's dm/gfx/tools/shader_split.py (MIT, (c) seedds; licence in tools/nxshader/xlate_bin).
+
+Eden renderer (renderer=eden): runtime/edenvk/src contains video_core, shader_recompiler and parts of common from the
+Eden Emulator Project (GPL-3.0-or-later, https://git.eden-emu.dev/eden-emu/eden), which includes code from the yuzu
+Emulator Project (GPL-2.0-or-later). Those files keep their SPDX headers and are modified for SwitchRecomp (lines
+marked "SWR"). Their licence texts are in runtime/edenvk/LICENSE.txt and runtime/edenvk/LICENSES/. runtime/edenvk/deps
+carries sirit (BSD-3-Clause), SPIRV-Headers and Vulkan-Headers (Apache-2.0/MIT), Vulkan Memory Allocator (MIT),
+Vulkan-Utility-Libraries (Apache-2.0), xbyak (BSD-3-Clause, with a small mingw patch), fmt (MIT), frozen (Apache-2.0),
+lz4 (BSD-2-Clause) and zstd (BSD-3-Clause), each with its own licence file. runtime/edenvk/externals has FidelityFX-FSR
+(MIT), bc_decoder (MPL-2.0) and stb (MIT/public domain).
+
+AV1 movies (the Switch 2 video decoder service): runtime/av1 holds dav1d (https://code.videolan.org/videolan/dav1d,
+BSD-2-Clause, (c) 2018-2025 VideoLAN and dav1d authors) as static libraries built from its unmodified 1.5.5 release;
+its licence is runtime/av1/LICENSE-dav1d.txt and runtime/av1/README.md has the source and the build. The way
+runtime/av1video.inc drives it (frame threads, each unit's time riding with its data, the drain, the NV12 conversion)
+is ported from nxnative's dm/host/hle_movie_av1.c (MIT, (c) seedds; licence in runtime/nvn/third_party).
+
+The audio effect DSP in runtime/audio_effects.c, audio_effects.h, audio_reverb.c and audio_reverb.h (delay, standard reverb,
+3D reverb, compressor) and the limiter and effect-update logic in runtime/audio.c (fx_update, fx_mix) come from dkb-pc-recomp
+(github.com/Lucas-blip-png/dkb-pc-recomp @ 91ec586), which adapted them from MacNativeGames games/totk/runtime @ b75be8c (MIT,
+(c) 2026 MacNativeGames contributors) with algorithms from Ryujinx.Audio (MIT, (c) Ryujinx Team and Contributors); the licence
+is runtime/LICENSE-audio-effects.txt.
+
+Thanks to all of these projects.
+
+The runtime links libopus 1.5.2 (https://opus-codec.org, BSD-3-Clause, (c) Xiph.Org Foundation and contributors) for the
+hwopus service; its licence is runtime/opus/LICENSE, its source and build are named in runtime/opus/README.md. The recognition of
+nn::ndve's movie network by its shader keys (runtime/nvn/vk/vk_replay.c ndve_host) follows nxnative (MIT, (c) seedds).
+
+Added since 2026-12-01 (Game Shelf work; each keeps its licence text beside it):
+- runtime/nvn/vk/third_party/fsr2: AMD FidelityFX Super Resolution 2.2.1 (MIT, (c) 2022-2023 Advanced Micro Devices, Inc.),
+  the stand-in for NVN's DLSS; source and commit in its SOURCE.txt.
+- third_party/ooz and bin/oozd: ooz by Powzix (GPL-3.0-or-later, combined with this AGPL-3.0 work under section 13 of both),
+  used to read games' Oodle-compressed archives for the shader prebuild. Oodle is a commercial format; ooz is an independent
+  open-source decoder of it.
+- third_party/stb: stb_truetype.h v1.26 by Sean Barrett (public domain or MIT), unedited; draws the in-game overlay's text.
+- third_party/overlay-fonts (runtime/overlay_fonts.h) and third_party/shared-fonts: cuts of Noto Sans by Google (SIL Open Font
+  License 1.1, OFL.txt beside them; Noto declares no Reserved Font Name). The shared-font stand-ins were made with nxnative's
+  make_shared_fonts.py and make_ext_font.py (MIT, (c) seedds).
+- tools/nxshader/spirv_bin: spirv-opt and spirv-val from SPIRV-Tools (Apache-2.0, The Khronos Group) with SPIRV-Headers
+  (MIT-style Khronos licence), built from pinned source (BUILD.txt there).
+- tools/nxshader/xlate_bin/dmsh_xlate as one native program: it compiles in the .NET runtime libraries (MIT, .NET Foundation;
+  THIRD-PARTY-NOTICES-dotnet.txt), Humanizer.Core (MIT, .NET Foundation and Contributors), Microsoft.IO.RecyclableMemoryStream
+  (MIT, Microsoft Corporation), System.CodeDom (MIT), Gommon (MIT) and MsgPack.Cli (Apache-2.0); versions in BUILD.txt.
+- Ocarina of Time patches (runtime/patches.c, runtime/mouse_cam.c): addresses, structure layouts and measurements found by the
+  Longshot and Hookshot projects for this game build (git.magicbean.dev/MagicBeanDev/Longshot). Only these facts are used; the
+  code here is written from their description, none of theirs is copied.
+- Game Shelf releases (tools/release/make_release.py) also carry: Qt 6.8.5 (LGPL-3.0, unmodified dynamic libraries; texts, Qt's
+  own third-party list and the exact source archives in gameshelf/licenses/qt), SDL 2.32.10 (zlib licence, gameshelf/licenses/
+  sdl2), Ubuntu 22.04 copies of xcb-util and brotli libraries (gameshelf/licenses/system), Noto Sans for Game Shelf's own text
+  (OFL 1.1, gameshelf/licenses/noto-sans) and a portable CPython 3.14 (PSF licence, python/lib/python3.14/LICENSE.txt). The
+  .AppImage download starts with the AppImage type-2 runtime (MIT; musl, squashfuse, libfuse under LGPL-2.1, zstd and zlib built
+  in), unmodified; its notices are in licenses/appimage-runtime beside the download.
+
+Turbo fork additions: files whose header reads "Copyright 2026 ChrisColeTech" were written for this fork by
+ChrisColeTech and are not part of SwitchRecomp by MZ Labs. Those marked "SPDX-License-Identifier: MIT" are licensed
+under the MIT License (Copyright (c) 2026 ChrisColeTech); runtime/controller_sony.h keeps its own note on the Linux
+hid-playstation protocol layouts. Everything else in this repository remains under the terms above.

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# swr-python: prints the Python the recompiler's tools run on (2026-12-02). The tools need Python 3.14 or newer (its standard
+# library alone: zstd is built in since 3.14) and nothing else. In this order, the first that is a working Python 3.14+:
+#   1. SWR_PYTHON from the environment, then from ~/.config/switchrecomp/paths.env
+#   2. the bundled one: <repository>/python/bin/python3 (a portable CPython, python-build-standalone; not in git)
+#   3. python3 on the PATH
+# One set but not usable (missing, or older than 3.14) is said on stderr and skipped. None at all: what to do, on stderr, exit 1.
+# Game Shelf (library.cpp recompPython) follows the same order. run-game exports the result as SWR_PYTHON, which the runtime uses
+# for the live shader translator (nvn_hook.c) and report.py.
+#   swr-python          the path
+#   swr-python --why    the path and which rule chose it
+set -u
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+repo="$(dirname "$here")"
+need='import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)'
+usable() { [ -n "$1" ] && [ -f "$1" ] && [ -x "$1" ] && "$1" -I -c "$need" >/dev/null 2>&1; }
+from_config() {
+  local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/switchrecomp/paths.env" v root="${SWR_INSTALL:-}" base
+  # a separate install (tools/swrpaths.py): its own config, never the one in ~/.config
+  base="$(dirname "$repo")"
+  if [ -z "$root" ] && [ -f "$base/separate-install" ]; then
+    root="$(head -n 1 "$base/separate-install")"; root="${root/#\~/$HOME}"
+    case "$root" in /*) ;; ?*) root="$base/$root" ;; esac
+  fi
+  [ -n "$root" ] && cfg="${root/#\~/$HOME}/System/paths.env"
+  [ -f "$cfg" ] || return 0
+  v="$(sed -n 's/^[[:space:]]*SWR_PYTHON[[:space:]]*=//p' "$cfg" | tail -1 | sed 's/[[:space:]]#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//; s/^["'\'']//; s/["'\'']$//')"
+  printf '%s' "${v/#\~/$HOME}"
+}
+pick() {   # pick <path> <why> <explicit: 1 = say so when it is not usable>
+  if usable "$1"; then
+    if [ "${why:-0}" = 1 ]; then printf '%s\t%s\n' "$1" "$2"; else printf '%s\n' "$1"; fi
+    exit 0
+  fi
+  [ "$3" = 1 ] && [ -n "$1" ] && echo "swr-python: $2 = $1 is not a working Python 3.14 or newer: skipped" >&2
+  return 0
+}
+why=0; [ "${1:-}" = --why ] && why=1
+env_py="${SWR_PYTHON:-}"; env_py="${env_py/#\~/$HOME}"
+pick "$env_py" "SWR_PYTHON (environment)" 1
+pick "$(from_config)" "SWR_PYTHON (paths.env)" 1
+pick "$repo/python/bin/python3" "bundled" 0
+pick "$(command -v python3 2>/dev/null || true)" "python3 on the PATH" 0
+echo "swr-python: no Python 3.14 or newer was found. Put a portable one in $repo/python (so that python/bin/python3 exists)," >&2
+echo "            install Python 3.14+, or set SWR_PYTHON in ~/.config/switchrecomp/paths.env." >&2
+exit 1

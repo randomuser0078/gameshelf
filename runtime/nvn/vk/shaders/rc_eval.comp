@@ -1,0 +1,14 @@
+#version 460
+// A render condition evaluated on the GPU (vk_replay.c render_cond, NXRT_VK_RC_GPU): NVN compares two 64-bit counters 16 bytes apart; the flag Vulkan's
+// conditional rendering reads is 1 when the draws are made ("draw if equal" when mode 0, "draw if not equal" when mode 1). Read when the GPU gets here,
+// so counters other GPU work wrote earlier in the stream are seen as they are then (on the CPU at translation they could still hold last frame's values).
+// Written for this project.
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 1) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RO { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer WO { uint w[]; };
+layout(push_constant) uniform P { RO src; WO dst; uint mode; } p;
+void main() {
+    bool eq = p.src.w[0] == p.src.w[4] && p.src.w[1] == p.src.w[5];
+    p.dst.w[0] = (p.mode != 0u) != eq ? 1u : 0u;
+}

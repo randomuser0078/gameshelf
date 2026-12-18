@@ -1,0 +1,215 @@
+# Game Shelf changelog
+
+What changed for players in each version. The version is shown in Game Shelf's Help, at the bottom of the pause menu,
+and in Copy diagnostics: please name it in a bug report. (CHANGELOG.txt is the developer log of the SwitchRecomp base
+this project grew from.)
+
+## 0.1.15 (2026-12-18)
+
+(What changed since 0.1.14. Runtime 96145f8e passed its full check on 2026-12-18: all eight games on the NVIDIA and the AMD chip.)
+
+- Game Shelf, Light Mode: the Enter and Esc hints under the cartridge of an open case, and the "Getting ready" bar and
+  text shown there while a game's graphics are prepared, are readable again (they were dark on the dark inside of the
+  case).
+- Adding an .nsp without the console keys, or one that needs hactool, now says where the keys file goes
+  (`SWR_PROD_KEYS`) and how to point at hactool (`SWR_HACTOOL`); the old messages named a menu and a script that do
+  not exist.
+- The programs in a release no longer contain the folder they were built in.
+- Documents: the install guide, the uninstall list and the contributing notes were corrected against the programs.
+
+## 0.1.14 (2026-12-16)
+
+(What changed since 0.1.13. Passed its full check on 2026-12-16: runtime 4837bf17 with shader translator 613b2347.)
+
+- Graphics on integrated chips (laptops and handhelds where the graphics share system memory): textures with no
+  transparency are kept in a format half the size, with the same picture. Mario Kart World holds about 0.5 GB less memory
+  in a race on a Radeon 890M. Graphics cards with their own memory are unchanged.
+
+## 0.1.13 (2026-12-16)
+
+(What changed since 0.1.12. Passed its full check on 2026-12-16: runtime e6b47768 with shader translator 613b2347.)
+
+- Graphics: a texture copy between a texture kept in the smaller BC1 format and one that is not is no longer dropped
+  (with BC1 on, Mario Kart World's trackside boards could show noise or black). BC1 itself is still off by default.
+
+## 0.1.12 (2026-12-16)
+
+(What changed since 0.1.11. Passed its full check on 2026-12-16: runtime 6f44ce13 with shader translator 613b2347.)
+
+- Shader translator: six fixes from nxnative (wide multiply-add carry, branch tables chained on newer GPUs, half-float
+  matrix rounding, and three smaller ones). About one shader in seven changes; games look the same, with fewer branches
+  in many shaders. Every game's shaders are translated again once, quietly, after the update.
+- Mario Kart World: the trackside grass no longer flickers (its compute shaders reset their counts correctly).
+- After a shader translator update, the graphics pipelines are made again ahead of play too, so the first race or area
+  no longer stutters while they compile.
+- Screenshots are written on a thread of their own (a 70 ms hitch each before); closing a game writes any picture still
+  pending and saves the pipeline cache.
+- The pause menu and in-game notes follow Game Shelf's Light Mode.
+
+## 0.1.11 (2026-12-15)
+
+(What changed since 0.1.10. The runtime changes passed their full check as 0.1.11 on 2026-12-16; the rest is checked with the next version.)
+
+- Star Fox: Battle Mode, then GameShare, no longer crashes the game; it goes back to its menu (no other console to share with).
+- Ocarina of Time: the game's own sound-queue race (a crash reported entering the adult Lost Woods) is closed: the queue's adder
+  takes the queue's lock like the rest of the game does. Needs the game's code built again.
+- Sounds that loop only part of themselves (an intro, then a repeating part) now repeat only that part.
+- Fewer hitches while playing: the pipeline cache is saved at most every 30 s during play (each save held the graphics
+  driver up to 85 ms), and setting up a game's graphics memory waits on the graphics card, not the CPU (Ocarina's
+  stutter on an integrated chip about a quarter less).
+- Preparing pipelines ahead of time stops when the PC has under 1.5 GB of memory free, instead of pushing it further.
+- An update of Game Shelf no longer compiles every game's code from scratch at the next Add Game (the compiled files are
+  reused when nothing in them changed).
+- A separate install: a release folder holding a file `separate-install` (or `SWR_INSTALL`) is a second Game Shelf on the
+  same PC that shares nothing with the first: its own folder, list, settings and games.
+- Saves > Export: the suggested file name carries the time, so a second export on one day no longer proposes replacing
+  the first; no `:` in it.
+- A release on a desktop that names its own Qt theme opens the desktop's file browser, not Qt's plain built-in one.
+- Add Game compiles fewer files at once when the PC has little memory free (a 16 GB PC: about 6, not 12), so the add
+  fits; it says so when it does. A PC with plenty free adds as fast as before.
+- The first run asks where the Game Shelf folder goes, right after Welcome; nothing is made before Next is pressed there.
+- Options > Folders > Move Game Shelf folder: the whole folder to another place (another drive: copied, checked, then the
+  original removed). A folder moved by hand is found again and its games keep working, with nothing prepared again.
+- A Game Shelf folder that is gone at start is asked for, not silently replaced by an empty one.
+- A drive that can't hold games (no links: FAT or exFAT USB sticks and SD cards; or mounted noexec) is refused when it is
+  chosen for the Game Shelf folder, a move or the games folder, with the reason, before anything is copied.
+- A game with no pictures gets its cover, background and cartridge label from its own first play (screenshots taken while
+  it runs; the liveliest is used). Pictures you set yourself are never replaced; the Pictures panel changes or removes them.
+- Game Shelf as one file: `GameShelf-<date>-<id>-x86_64.AppImage` (mark it executable and run it) beside the `.tar.gz` of
+  the same folder. An add started from the one-file download goes on when Game Shelf is closed, like any other.
+
+## 0.1.10 (2026-12-15)
+
+(What changed since 0.1.9; checked 2026-12-15, runtime 22cbd6af; installed 2026-12-15.)
+
+- One Game Shelf folder for new installs (default `~/Games/Game Shelf`): `Games` (a folder per game, under its name, with
+  `Saves`, `Screenshots`, `Settings`, `Prepared graphics`, `Game` and `Logs` inside), `Shelf` (the list of games, covers)
+  and `System` (translators, Add Game's history, caches). Backing up or moving to another PC is copying that folder;
+  removing everything is deleting it. Options > Folders has Open Game Shelf folder.
+- An install from before keeps its folders and plays as it did. `tools/move_install.py` moves it into the one folder
+  (plan, move, undo); nothing is prepared again.
+- Screenshots from the pause menu and F8 go to the game's `Screenshots` folder in the new layout.
+- Pause menu: Players > Add a controller pairs, connects and disconnects Bluetooth controllers without leaving the game.
+  A paired controller is never forgotten by one press (SWR_BT_PAIR=0 takes the page away).
+- Game Shelf: Uninstall in Options > Storage, for each game: uninstall and keep the saves (adding the game again finds
+  them), or uninstall everything.
+
+## 0.1.9 (2026-12-15)
+
+(What changed since 0.1.8; checked 2026-12-15, runtime a9751c99; installed 2026-12-15.)
+
+- Mario Tennis Fever no longer hangs the graphics chip on AMD (the tessellation patch size was never set).
+- Mario Tennis Fever's glow now draws correctly on AMD (a new per-game profile key, feedback_loop).
+- Game Shelf: Memory use in Options > Graphics and as a first-run step (load everything up front, or save memory).
+- Game Shelf: a game's case says when it needs a PC with more memory on integrated graphics (Ocarina and Mario Kart
+  World: 24 GB).
+
+## 0.1.8 (2026-12-14)
+
+(What changed since 0.1.7; checked 2026-12-14, runtime 5921ea3f; installed 2026-12-15.)
+
+- A game whose graphics device is lost (a driver crash or reset) now ends with a message instead of staying frozen.
+- The pause menu's Controls page has Controller and Keyboard tabs, with the actions in two columns, as in Game Shelf's
+  Controls panel.
+- New switch for saving memory (NXRT_VK_PREWARM_LEAN=1, off by default; Game Shelf's Memory use option will set it):
+  with a complete pipeline cache the game leaves out loading every pipeline up front. Measured in real play on NVIDIA: 0.1 to
+  2.5 GB less memory, depending on the game.
+- Five unused rollback switches were removed from the graphics layer.
+
+## 0.1.7 (2026-12-14)
+
+(What changed since 0.1.6; checked 2026-12-14, runtime a1363d1b.)
+
+- Games use less memory. Each game sets aside one very large block of memory for its own data (2.4 GB in Ocarina of
+  Time and Mario Kart World, up to 4.3 GB in Nintendo Switch Sports Resort); the whole block used to be held in
+  graphics-driver memory from the start, whether the game had filled it or not. It now stays ordinary game memory,
+  and only the part the game has filled counts. Measured on the whole PC with the same build, on and off: about
+  1.7 GB more left free in Ocarina of Time, 0.8 GB in Mario Kart World. Speed and picture are unchanged.
+  (Switch to get the old behaviour back: NXRT_VK_PLACE_DEFER_MB=0.)
+
+## 0.1.6 (2026-12-14)
+
+(What changed since 0.1.5; checked 2026-12-14, runtime aaf71c62.)
+
+- Linux no longer needs the lowered memory setting (vm.mmap_min_addr) to run a game: the game's memory now sits at a
+  base address instead of at fixed low addresses (SWR_IDMEM=1 = the old way). Every game plays the same.
+- The Windows build compiles (not yet run on Windows).
+- Display modes (fullscreen, borderless, windowed, and switching between them in the pause menu) were tried under
+  GNOME's and KDE's window managers: all work, no change was needed.
+
+## 0.1.5 (2026-12-13)
+
+(What changed since 0.1.4; checked 2026-12-14, runtime 391569be.)
+
+- Mario Kart World's two-player split screen no longer shows near-black shadows under the karts, black start plates
+  and dark straight-edged bands across the road. The game paints the coarse levels of its baked lighting maps with
+  the graphics card while their tiles are still being loaded; a tile loaded just before such a paint and put in place
+  just after it lost the paint and kept its older content for the whole race. With two views loading at once this
+  happened to over a thousand tiles a race. Such tiles are now read again. (Switches to get the old behaviour back:
+  NXRT_VK_SPARSE_POKECHK=0, NXRT_VK_SPARSE_REKEY=0.)
+
+## 0.1.4 (2026-12-12)
+
+(What changed since 0.1.3; checked 2026-12-13, runtime f42c729a.)
+
+- Mario Kart World's two-player split screen runs at 60 frames a second (it was about 40). The game waited each frame
+  for its graphics work to be reported done, and that report was 10-18 ms late: some textures the graphics card writes
+  back for the game were read from memory that is very slow for the processor to read. They now come back through
+  ordinary memory. The same path is used by Donkey Kong Bananza, Nintendo Switch Sports Resort, Ocarina of Time and
+  Splatoon.
+
+## 0.1.3 (2026-12-12)
+
+(What changed since 0.1.2; checked 2026-12-12, runtime 46a5d616.)
+
+- Mario Kart World no longer crashes or hangs while a two-player Grand Prix loads.
+
+## 0.1.2 (2026-12-12)
+
+(What changed since 0.1.1.)
+
+- One Joy-Con per player: a lone Joy-Con held upright is shown to the game as one Joy-Con, as on a console, with its own
+  buttons, stick and motion. Nintendo Switch Sports Resort's two-player sports (Bowling, including "play simultaneous")
+  work with each player holding one Joy-Con.
+- Pause menu → Players → Joy-Cons: switch between "In pairs" and "One per player" while the game runs; they reconnect
+  in about a second and keep their player numbers (for this run; Game Shelf's Separate / Combine sets the start).
+- When a game asks for more players than are connected while Joy-Cons are in use, the Players page opens with "The
+  game asks for N players", as the console's controller screen does.
+
+## 0.1.1 (2026-12-11)
+
+(What changed since 0.1.0.)
+
+- A Joy-Con pair now gives the game each Joy-Con's own motion, about 200 readings a second, as a console does: Nintendo
+  Switch Sports Resort's Tennis swings the racket with the right Joy-Con.
+
+## 0.1.0 (first version)
+
+Game Shelf turns Switch 2 games you own and dumped yourself into native Linux programs, and keeps them as cases on a shelf.
+
+**Games tested:** The Legend of Zelda: Ocarina of Time, Mario Kart World, Donkey Kong Bananza, Splatoon Raiders,
+Mario Tennis Fever, Star Fox, Pokémon Legends: Z-A and Nintendo Switch Sports Resort (menus; motion play needs real
+Joy-Cons, not done yet). Each is checked on an NVIDIA and an AMD graphics chip before a version ships.
+
+**Game Shelf**
+- Add Game: pick a game file, and the game is built, tested and put on the shelf; its graphics are prepared in the
+  background ("playable now, best to wait").
+- A guided first start that checks this PC and offers to install what is missing (after you confirm).
+- Controls per game or for the whole shelf, controller tuning (dead zones, sensitivity, rumble, motion), up to four
+  players, Bluetooth pairing from the shelf, and controller navigation (all but the desktop's file pickers).
+- Saves: a backup before every start, Put back, Export and Import.
+- Play time, last played first, game language, per-game launcher entries, pictures and screenshots.
+
+**In game**
+- A pause menu (Esc or the Home button): settings, sound and picture, controls you can change on the spot, players,
+  controller tuning, screenshots and quit.
+- An on-screen keyboard when a game asks for text.
+- FPS counter with frame graph and a full performance view (F6).
+- Pauses by itself when your controller disconnects (and, if you turn it on, when the window loses focus).
+- Fullscreen, borderless or windowed (F11).
+- A short note the first time an area builds its graphics, so the stutter that comes with it isn't taken for a bug
+  (first_play_note=0 in the game's settings turns it off).
+
+**Known issues**
+- The first visit to an area can stutter while its graphics are built; later visits are smooth.
+- Intel graphics are not supported yet.

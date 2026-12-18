@@ -1,0 +1,866 @@
+diff --git a/dm/gfx/tools/dmsh_xlate/Program.cs b/dm/gfx/tools/dmsh_xlate/Program.cs
+index 1b4e8fc3..2eec4288 100644
+--- a/dm/gfx/tools/dmsh_xlate/Program.cs
++++ b/dm/gfx/tools/dmsh_xlate/Program.cs
+@@ -208,7 +208,7 @@ static class SwshXlate
+         {
+             var asm = typeof(SwshXlate).Assembly; var ms = new MemoryStream();
+             foreach (var n in new[] { "src0", "src1" }) asm.GetManifestResourceStream(n).CopyTo(ms);
+-            Console.WriteLine(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ms.ToArray()))[..16].ToLowerInvariant());
++            Console.WriteLine(Convert.ToHexString(Sha256.Hash(ms.ToArray()))[..16].ToLowerInvariant());
+             return 0;
+         }
+         var jobs = JsonNode.Parse(File.ReadAllText(args[0])).AsArray(); string outDir = args[1]; Directory.CreateDirectory(outDir);
+@@ -219,10 +219,12 @@ static class SwshXlate
+             try
+             {
+                 byte[] code = File.ReadAllBytes((string)job["code"]);
++                // s2r: job key gmem_pages: raw global accesses find their pool through the host's two-level page table (GlobalToStorage.S2rGmemPages)
++                Ryujinx.Graphics.Shader.Translation.S2rOptions.GmemPages = job["gmem_pages"] is JsonNode gp && (bool)gp;
+                 var acc = new Accessor(code, job);
+                 // Job debug = false: turn off DebugMode (DebugMode skips the AST optimizer and the output is full of temporaries; semantics unchanged)
+                 var flags = TranslationFlags.MetalImageAtomics |
+-                    (job["rt"] != null ? 0 : TranslationFlags.MetalUniformBounds | TranslationFlags.MetalBufferImageBias | TranslationFlags.MetalStorageBounds) |
++                    (job["rt"] != null || !(job["host_bounds"] is JsonNode hb && (bool)hb) ? 0 : TranslationFlags.MetalUniformBounds | TranslationFlags.MetalBufferImageBias | TranslationFlags.MetalStorageBounds) |   // s2r: opt-in (job key host_bounds): the Vulkan host has no c[25..27] size/bias/length tables
+                     (job["debug"] is JsonNode dbg && !(bool)dbg ? 0 : TranslationFlags.DebugMode) |
+                     ((string)job["stage"] == "cs" ? TranslationFlags.Compute : 0) |
+                     ((string)job["arch"] == "sm86" ? TranslationFlags.Ampere : 0);
+@@ -312,7 +314,7 @@ static class VertexCounterLowering
+ 
+     internal static byte[] Apply(byte[] code, string stage, byte[] spirv, List<string> notes)
+     {
+-        if (stage != "vs" || Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(code)) != InstanceCodeHash) return spirv;
++        if (stage != "vs" || Convert.ToHexString(Sha256.Hash(code)) != InstanceCodeHash) return spirv;
+         uint[] w = new uint[spirv.Length / 4]; Buffer.BlockCopy(spirv, 0, w, 0, spirv.Length);
+         uint lane = 0, uintType = 0, vectorType = 0, trueId = 0; int ballots = 0, loads = 0;
+         for (int i = 5; i < w.Length; i += (int)(w[i] >> 16))
+@@ -345,3 +347,56 @@ static class VertexCounterLowering
+         return output;
+     }
+ }
++
++// s2r: SHA-256 (FIPS 180-4) here rather than System.Security.Cryptography, which on Linux loads the system's OpenSSL (libssl) the
++// first time a hash is made: Debian 12 desktops without libssl3 could not translate any vertex shader. Same digests (checked against
++// the NIST example vectors and .NET's own SHA256 on every shader of the 7 games' dumps).
++static class Sha256
++{
++    static readonly uint[] K = {
++        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
++        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
++        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
++        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
++        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
++        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
++        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
++        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2 };
++
++    static uint Rotr(uint x, int n) => (x >> n) | (x << (32 - n));
++
++    internal static byte[] Hash(byte[] data)
++    {
++        uint[] h = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
++        // the message, a 1 bit, zeros, and its length in bits (big-endian, 64 bits) to a multiple of 64 bytes
++        long padded = (data.LongLength + 9 + 63) / 64 * 64;
++        byte[] m = new byte[padded];
++        Buffer.BlockCopy(data, 0, m, 0, data.Length);
++        m[data.Length] = 0x80;
++        ulong bits = (ulong)data.LongLength * 8;
++        for (int i = 0; i < 8; i++) m[padded - 1 - i] = (byte)(bits >> (8 * i));
++        uint[] w = new uint[64];
++        for (long block = 0; block < padded; block += 64)
++        {
++            for (int t = 0; t < 16; t++)
++                w[t] = (uint)m[block + 4 * t] << 24 | (uint)m[block + 4 * t + 1] << 16 | (uint)m[block + 4 * t + 2] << 8 | m[block + 4 * t + 3];
++            for (int t = 16; t < 64; t++)
++            {
++                uint s0 = Rotr(w[t - 15], 7) ^ Rotr(w[t - 15], 18) ^ (w[t - 15] >> 3);
++                uint s1 = Rotr(w[t - 2], 17) ^ Rotr(w[t - 2], 19) ^ (w[t - 2] >> 10);
++                w[t] = unchecked(w[t - 16] + s0 + w[t - 7] + s1);
++            }
++            uint a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
++            for (int t = 0; t < 64; t++)
++            {
++                uint t1 = unchecked(hh + (Rotr(e, 6) ^ Rotr(e, 11) ^ Rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + w[t]);
++                uint t2 = unchecked((Rotr(a, 2) ^ Rotr(a, 13) ^ Rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c)));
++                hh = g; g = f; f = e; e = unchecked(d + t1); d = c; c = b; b = a; a = unchecked(t1 + t2);
++            }
++            h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
++        }
++        byte[] digest = new byte[32];
++        for (int i = 0; i < 8; i++) { digest[4 * i] = (byte)(h[i] >> 24); digest[4 * i + 1] = (byte)(h[i] >> 16); digest[4 * i + 2] = (byte)(h[i] >> 8); digest[4 * i + 3] = (byte)h[i]; }
++        return digest;
++    }
++}
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/CodeGenContext.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/CodeGenContext.cs
+index 0e3f4690..94c9d10e 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/CodeGenContext.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/CodeGenContext.cs
+@@ -44,6 +44,13 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+         public Dictionary<IoDefinition, Instruction> InputsPerPatch { get; } = new();
+         public Dictionary<IoDefinition, Instruction> OutputsPerPatch { get; } = new();
+ 
++        // nxnative: indexed fragment inputs with mixed per-location interpolation modes are split into
++        // individually decorated Input vec4 variables and gathered into a Private array at main entry
++        public Instruction[] IndexedFragmentInputs { get; set; }
++        public Instruction IndexedFragmentInputArray { get; set; }
++        public Instruction IndexedFragmentInputElemType { get; set; }
++        public Instruction IndexedFragmentInputArrayType { get; set; }
++
+         public StructuredFunction CurrentFunction { get; set; }
+         private readonly Dictionary<AstOperand, Instruction> _locals = new();
+         private readonly Dictionary<int, Instruction> _funcArgs = new();
+@@ -154,7 +161,19 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+         {
+             List<Instruction> mainInterface = [];
+ 
+-            mainInterface.AddRange(Inputs.Values);
++            foreach (Instruction input in Inputs.Values)
++            {
++                if (input != IndexedFragmentInputArray)
++                {
++                    mainInterface.Add(input);
++                }
++            }
++
++            if (IndexedFragmentInputs != null)
++            {
++                mainInterface.AddRange(IndexedFragmentInputs);
++            }
++
+             mainInterface.AddRange(Outputs.Values);
+             mainInterface.AddRange(InputsPerPatch.Values);
+             mainInterface.AddRange(OutputsPerPatch.Values);
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Declarations.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Declarations.cs
+index a9d08d48..a1cb7e6f 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Declarations.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Declarations.cs
+@@ -575,6 +575,18 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+                 };
+             }
+ 
++            if (context.Definitions.Stage == ShaderStage.Fragment &&
++                !isOutput &&
++                !isPerPatch &&
++                ioVariable == IoVariable.UserDefined &&
++                context.Definitions.IaIndexing &&
++                !hasComponent &&
++                ioDefinition.Location == 0 &&
++                TryDeclareSplitIndexedFragmentInputs(context, ioDefinition, varType, iq))
++            {
++                return;
++            }
++
+             SpvInstruction spvType = context.GetType(varType, IoMap.GetSpirvBuiltInArrayLength(ioVariable));
+             bool builtInPassthrough = false;
+ 
+@@ -705,5 +717,80 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+                 : (isOutput ? context.Outputs : context.Inputs);
+             dict.Add(ioDefinition, spvVar);
+         }
++
++        // nxnative: when an indexed fragment shader mixes interpolation modes across locations, a single
++        // Input array at location 0 can carry only location 0's qualifier. Declare per-location Input vec4
++        // variables with their SPH qualifiers and gather them into a Private array at main entry; keep the
++        // stock single Input array when all used locations agree with location 0.
++        private static bool TryDeclareSplitIndexedFragmentInputs(
++            CodeGenContext context,
++            IoDefinition ioDefinition,
++            AggregateType varType,
++            PixelImap baseIq)
++        {
++            int count = IoMap.GetSpirvBuiltInArrayLength(IoVariable.UserDefined);
++            PixelImap stockEffective = baseIq == PixelImap.Unused ? PixelImap.Perspective : baseIq;
++            bool needsSplit = false;
++
++            for (int i = 0; i < count; i++)
++            {
++                ImapPixelType imap = context.Definitions.ImapTypes[i];
++                PixelImap mode = imap.GetFirstUsedType();
++
++                if (mode != PixelImap.Unused &&
++                    ((imap.X != PixelImap.Unused && imap.X != mode) ||
++                     (imap.Y != PixelImap.Unused && imap.Y != mode) ||
++                     (imap.Z != PixelImap.Unused && imap.Z != mode) ||
++                     (imap.W != PixelImap.Unused && imap.W != mode)))
++                {
++                    context.Logger.Log($"Indexed fragment input location {i} has mixed component interpolation modes ({imap.X}, {imap.Y}, {imap.Z}, {imap.W}); using {mode}.");
++                }
++
++                if (mode != PixelImap.Unused && mode != stockEffective)
++                {
++                    needsSplit = true;
++                }
++            }
++
++            if (!needsSplit)
++            {
++                return false;
++            }
++
++            SpvInstruction elemType = context.GetType(varType & ~AggregateType.Array);
++            SpvInstruction elemPtrType = context.TypePointer(StorageClass.Input, elemType);
++            SpvInstruction[] splitInputs = new SpvInstruction[count];
++
++            for (int i = 0; i < count; i++)
++            {
++                SpvInstruction elemVar = context.Variable(elemPtrType, StorageClass.Input);
++                context.Decorate(elemVar, Decoration.Location, (LiteralInteger)i);
++
++                switch (context.Definitions.ImapTypes[i].GetFirstUsedType())
++                {
++                    case PixelImap.Constant:
++                        context.Decorate(elemVar, Decoration.Flat);
++                        break;
++                    case PixelImap.ScreenLinear:
++                        context.Decorate(elemVar, Decoration.NoPerspective);
++                        break;
++                }
++
++                context.AddGlobalVariable(elemVar);
++                splitInputs[i] = elemVar;
++            }
++
++            SpvInstruction arrayType = context.GetType(varType, count);
++            SpvInstruction privatePtrType = context.TypePointer(StorageClass.Private, arrayType);
++            SpvInstruction privateArray = context.Variable(privatePtrType, StorageClass.Private);
++            context.AddGlobalVariable(privateArray);
++
++            context.IndexedFragmentInputs = splitInputs;
++            context.IndexedFragmentInputArray = privateArray;
++            context.IndexedFragmentInputElemType = elemType;
++            context.IndexedFragmentInputArrayType = arrayType;
++            context.Inputs.Add(ioDefinition, privateArray);
++            return true;
++        }
+     }
+ }
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
+index 9b6c38a4..4b189288 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
+@@ -2361,6 +2361,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+                         : (isOutput ? context.Outputs : context.Inputs);
+ 
+                     baseObj = dict[ioDefinition];
++
++                    if (baseObj == context.IndexedFragmentInputArray)
++                    {
++                        storageClass = StorageClass.Private;
++                    }
+                     break;
+ 
+                 default:
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs
+index 00fa9f2e..af0a3a6b 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs
+@@ -203,6 +203,19 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+ 
+             Declarations.DeclareLocals(context, function);
+ 
++            if (funcIndex == 0 && context.IndexedFragmentInputs != null)
++            {
++                SpvInstruction[] loaded = new SpvInstruction[context.IndexedFragmentInputs.Length];
++
++                for (int i = 0; i < loaded.Length; i++)
++                {
++                    loaded[i] = context.Load(context.IndexedFragmentInputElemType, context.IndexedFragmentInputs[i]);
++                }
++
++                SpvInstruction composite = context.CompositeConstruct(context.IndexedFragmentInputArrayType, loaded);
++                context.Store(context.IndexedFragmentInputArray, composite);
++            }
++
+             Generate(context, function.MainBlock);
+ 
+             // Functions must always end with a return.
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs
+index d9fe66b4..82b8443a 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs
+@@ -172,7 +172,7 @@ namespace Ryujinx.Graphics.Shader.Decoders
+                                 succBlock.Predecessors.Add(currBlock);
+                             }
+ 
+-                            if (!IsUnconditionalAmpere(last) && !(jumpCall && last.Pred == RegisterConsts.PredicateTrueIndex && !last.PredInv))
++                            if (!IsUnconditionalBranch(ref lastOp) && !(jumpCall && last.Pred == RegisterConsts.PredicateTrueIndex && !last.PredInv))
+                             {
+                                 if (returnToDriver && (currBlock.EndAddress & 15) != 0)
+                                 {
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAluHelper.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAluHelper.cs
+index 8b2c1156..b53c31b4 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAluHelper.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAluHelper.cs
+@@ -35,6 +35,18 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             return context.ConditionalSelect(context.FPCompareLess(context.FPAbsolute(v), ConstF(1.17549435e-38f)), ConstF(0), v);
+         }
+ 
++        // .FMZ (Direct3D 9 / NVIDIA multiply-zero mode): a product with a zero factor is zero whatever the other factor
++        // (0 times Inf or NaN gives 0, not NaN). Shared by Maxwell (FMUL / FFMA / FMUL32I / FFMA32I) and Ampere (AFmul / AFfma).
++        public static Operand FPFmzZeroFactor(EmitterContext context, Operand a, Operand b)
++        {
++            return context.BitwiseOr(context.FPCompareEqual(a, ConstF(0)), context.FPCompareEqual(b, ConstF(0)));
++        }
++
++        public static Operand FPApplyFmz(EmitterContext context, bool fmz, Operand a, Operand b, Operand res, Operand zeroProduct)
++        {
++            return fmz ? context.ConditionalSelect(FPFmzZeroFactor(context, a, b), zeroProduct, res) : res;
++        }
++
+         // Directed rounding of FADD, FMUL and FFMA (.RM, .RP, .RZ; RoundMode 1, 2, 3). Metal only rounds to nearest, so the instruction is computed to nearest (r), the exact error of r is
+         // computed with the operations below, and r is moved one ULP (an integer step on its bits) where the error lies on the side the mode excludes. Only the instructions with a directed
+         // mode get the extra code. The error's
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpere.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpere.cs
+index cbb477d1..a064c283 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpere.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpere.cs
+@@ -531,8 +531,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             return result;
+         }
+ 
+-        // BRX Ra, imm: to the next instruction + Ra + imm; the decoder found the targets in the c1 jump table. Each target but the last is taken where the
+-        // address matches; the last one unconditionally (Ra holds one of the table's values).
++        // BRX Ra, imm: to the next instruction + Ra + imm; the decoder found the targets in the c1 jump table. Ra holds one of the table's values, so the
++        // last target is taken unconditionally. As Maxwell's Brx: when every target but the last comes after the BRX block and has it as its only
++        // predecessor, the targets are chained (each checks the address on entry and goes on to the next), which structures as nested if/else; otherwise
++        // the branches are emitted in descending order. Ascending sequential branches made a goto flag per target, carried around a loop that holds the BRX.
+         public static void ABrx(EmitterContext context)
+         {
+             InstOp currOp = context.CurrOp;
+@@ -546,13 +548,32 @@ namespace Ryujinx.Graphics.Shader.Instructions
+ 
+             long next = (long)currOp.Address + Decoder.AmpereInstSize + op.BranchOffset;
+             Operand address = context.IAdd(Register(op.Ra, op.Opcode == AmpereOpcodes.Brxu ? RegisterType.Uniform : RegisterType.Gpr), Const((int)next));
+-            Block[] targets = context.CurrBlock.Successors.Skip(startIndex).OrderBy(b => b.Address).ToArray();
++            Block[] targets = context.CurrBlock.Successors.Skip(startIndex).OrderBy(b => b.Address).DistinctBy(b => b.Address).ToArray();
++            Block fallThrough = startIndex != 0 ? context.CurrBlock.Successors[0] : null;
++            bool chain = true;
+ 
+-            for (int i = 0; i < targets.Length; i++)
++            // A target the BRX's own predicate can fall through to would check an address the skipped BRX never computed
++            for (int i = 0; i < targets.Length - 1 && chain; i++)
++            {
++                chain = targets[i].Predecessors.Count == 1 && targets[i].Address > context.CurrBlock.Address && targets[i] != fallThrough;
++            }
++
++            if (chain)
++            {
++                for (int i = 0; i < targets.Length - 1; i++)
++                {
++                    context.SetBrxTarget(targets[i].Address, address, (int)targets[i].Address, targets[i + 1].Address);
++                }
++
++                context.Branch(context.GetLabel(targets[0].Address));
++                return;
++            }
++
++            for (int i = targets.Length - 1; i >= 0; i--)
+             {
+                 Operand label = context.GetLabel(targets[i].Address);
+ 
+-                if (i == targets.Length - 1)
++                if (i == 0)
+                 {
+                     context.Branch(label);
+                 }
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereAlu.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereAlu.cs
+index e651e25c..80396e47 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereAlu.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereAlu.cs
+@@ -180,17 +180,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         private static RoundMode ARound(AmpereOp x) => (RoundMode)x.Bits(78, 80);
+ 
+         // .FMZ (bit 76 of FMUL and FFMA, NAK's dnz): a product with a zero factor is zero, whatever the other factor (Direct3D 9's rule; Inf or NaN times 0 is 0, not NaN)
+-        private static Operand AFmz(EmitterContext context, AmpereOp x, Operand a, Operand b, Operand res, Operand zeroProduct)
+-        {
+-            if (!x.Bit(76))
+-            {
+-                return res;
+-            }
+-
+-            Operand zero = context.BitwiseOr(context.FPCompareEqual(a, ConstF(0)), context.FPCompareEqual(b, ConstF(0)));
+-
+-            return context.ConditionalSelect(zero, zeroProduct, res);
+-        }
++        private static Operand AFmz(EmitterContext context, AmpereOp x, Operand a, Operand b, Operand res, Operand zeroProduct) =>
++            FPApplyFmz(context, x.Bit(76), a, b, res, zeroProduct);
+ 
+         public static void AFmnmx(EmitterContext context)
+         {
+@@ -1452,8 +1443,9 @@ namespace Ryujinx.Graphics.Shader.Instructions
+                 lo = sum;
+             }
+ 
+-            // The carry out of the 64-bit addition, to the predicate at 81..84: the 64-bit division in Fire Emblem Fortune's Weave's Lighting compute shaders chains it into its next addition
+-            ASetPred(context, x.Bits(81, 84), context.ICompareNotEqual(carryOut, Const(0)));
++            // The carry out of the 64-bit addition, to the predicate at 81..84: the 64-bit division in Fire Emblem Fortune's Weave's Lighting compute shaders chains it into its next addition.
++            // UIMAD.WIDE (0x0a5) writes it to the uniform predicate UPd, as it reads its carry in from one (AImadCarryIn): written to the lane predicate, UPd stayed unwritten (false)
++            ASetPred(context, x.Bits(81, 84), context.ICompareNotEqual(carryOut, Const(0)), u);
+ 
+             int rd = ARd(x, u);
+             int zero = u ? RegisterConsts.UniformZeroIndex : RegisterConsts.RegisterZeroIndex;
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereTensor.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereTensor.cs
+index de8c6d4e..7e015782 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereTensor.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereTensor.cs
+@@ -222,6 +222,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
+                 for (int kk = 0; kk < k; kk++)
+                 {
+                     acc[i] = context.FPFusedMultiplyAdd(a[row, kk], b[c, kk], acc[i]);
++
++                    // nxnative: Ampere's f16-accumulator HMMA rounds after each block of 8 products (matching compute's simdgroup_matrix path in dmsh_rewrite.py).
++                    // Mask the packed half so Optimizer.PropagatePack does not fold UnpackHalf2x16(PackHalf2x16(x)) back to the unrounded f32 (as InstEmitAmpereAlu.AF2f does)
++                    if (!f32 && kk == 7 && k == 16)
++                    {
++                        acc[i] = context.UnpackHalf2x16Low(context.BitwiseAnd(context.PackHalf2x16(acc[i], ConstF(0f)), Const(0xffff)));
++                    }
+                 }
+             }
+ 
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatArithmetic.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatArithmetic.cs
+index 6f40aab3..95b227b7 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatArithmetic.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitFloatArithmetic.cs
+@@ -161,7 +161,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcB = GetSrcReg(context, op.SrcB);
+             Operand srcC = GetSrcReg(context, op.SrcC);
+ 
+-            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, op.RoundMode, op.Fmz == Fmz.Ftz);
++            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, op.RoundMode, op.Fmz is Fmz.Ftz or Fmz.Fmz, op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void FfmaI(EmitterContext context)
+@@ -172,7 +172,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcB = GetSrcImm(context, Imm20ToFloat(op.Imm20));
+             Operand srcC = GetSrcReg(context, op.SrcC);
+ 
+-            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, op.RoundMode, op.Fmz == Fmz.Ftz);
++            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, op.RoundMode, op.Fmz is Fmz.Ftz or Fmz.Fmz, op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void FfmaC(EmitterContext context)
+@@ -183,7 +183,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcB = GetSrcCbuf(context, op.CbufSlot, op.CbufOffset);
+             Operand srcC = GetSrcReg(context, op.SrcC);
+ 
+-            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, op.RoundMode, op.Fmz == Fmz.Ftz);
++            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, op.RoundMode, op.Fmz is Fmz.Ftz or Fmz.Fmz, op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void FfmaRc(EmitterContext context)
+@@ -194,7 +194,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcB = GetSrcReg(context, op.SrcC);
+             Operand srcC = GetSrcCbuf(context, op.CbufSlot, op.CbufOffset);
+ 
+-            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, op.RoundMode, op.Fmz == Fmz.Ftz);
++            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, op.RoundMode, op.Fmz is Fmz.Ftz or Fmz.Fmz, op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void Ffma32i(EmitterContext context)
+@@ -205,7 +205,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcB = GetSrcImm(context, op.Imm32);
+             Operand srcC = GetSrcReg(context, op.Dest);
+ 
+-            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC);
++            EmitFfma(context, Instruction.FP32, srcA, srcB, srcC, op.Dest, op.NegA, op.NegC, op.Sat, op.WriteCC, fmz: op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void FmulR(EmitterContext context)
+@@ -215,7 +215,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcA = GetSrcReg(context, op.SrcA);
+             Operand srcB = GetSrcReg(context, op.SrcB);
+ 
+-            EmitFmul(context, Instruction.FP32, op.Scale, srcA, srcB, op.Dest, op.NegA, op.Sat, op.WriteCC, op.RoundMode, op.Fmz == Fmz.Ftz);
++            EmitFmul(context, Instruction.FP32, op.Scale, srcA, srcB, op.Dest, op.NegA, op.Sat, op.WriteCC, op.RoundMode, op.Fmz is Fmz.Ftz or Fmz.Fmz, op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void FmulI(EmitterContext context)
+@@ -225,7 +225,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcA = GetSrcReg(context, op.SrcA);
+             Operand srcB = GetSrcImm(context, Imm20ToFloat(op.Imm20));
+ 
+-            EmitFmul(context, Instruction.FP32, op.Scale, srcA, srcB, op.Dest, op.NegA, op.Sat, op.WriteCC, op.RoundMode, op.Fmz == Fmz.Ftz);
++            EmitFmul(context, Instruction.FP32, op.Scale, srcA, srcB, op.Dest, op.NegA, op.Sat, op.WriteCC, op.RoundMode, op.Fmz is Fmz.Ftz or Fmz.Fmz, op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void FmulC(EmitterContext context)
+@@ -235,7 +235,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcA = GetSrcReg(context, op.SrcA);
+             Operand srcB = GetSrcCbuf(context, op.CbufSlot, op.CbufOffset);
+ 
+-            EmitFmul(context, Instruction.FP32, op.Scale, srcA, srcB, op.Dest, op.NegA, op.Sat, op.WriteCC, op.RoundMode, op.Fmz == Fmz.Ftz);
++            EmitFmul(context, Instruction.FP32, op.Scale, srcA, srcB, op.Dest, op.NegA, op.Sat, op.WriteCC, op.RoundMode, op.Fmz is Fmz.Ftz or Fmz.Fmz, op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void Fmul32i(EmitterContext context)
+@@ -245,7 +245,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             Operand srcA = GetSrcReg(context, op.SrcA);
+             Operand srcB = GetSrcImm(context, op.Imm32);
+ 
+-            EmitFmul(context, Instruction.FP32, MultiplyScale.NoScale, srcA, srcB, op.Dest, false, op.Sat, op.WriteCC);
++            EmitFmul(context, Instruction.FP32, MultiplyScale.NoScale, srcA, srcB, op.Dest, false, op.Sat, op.WriteCC, fmz: op.Fmz == Fmz.Fmz);
+         }
+ 
+         public static void Hadd2R(EmitterContext context)
+@@ -425,7 +425,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             bool negateC,
+             bool saturate,
+             bool writeCC,
+-            RoundMode roundMode = RoundMode.Rn, bool ftz = false)
++            RoundMode roundMode = RoundMode.Rn, bool ftz = false, bool fmz = false)
+         {
+             bool isFP64 = fpType == Instruction.FP64;
+ 
+@@ -438,6 +438,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             srcC = FPFlushSigned(context, srcC, ftz);
+ 
+             Operand res = roundMode != RoundMode.Rn ? FPFusedMultiplyAddRounded(context, roundMode, srcA, srcB, srcC) : context.FPFusedMultiplyAdd(srcA, srcB, srcC, fpType);
++            res = FPApplyFmz(context, fmz && !isFP64, srcA, srcB, res, srcC);
+             res = context.FPSaturate(FPFlushSigned(context, res, ftz), saturate, fpType);
+ 
+             SetDest(context, res, rd, isFP64);
+@@ -455,7 +456,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             bool negateB,
+             bool saturate,
+             bool writeCC,
+-            RoundMode roundMode = RoundMode.Rn, bool ftz = false)
++            RoundMode roundMode = RoundMode.Rn, bool ftz = false, bool fmz = false)
+         {
+             bool isFP64 = fpType == Instruction.FP64;
+ 
+@@ -465,6 +466,9 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             srcA = FPFlushSigned(context, srcA, ftz);
+             srcB = FPFlushSigned(context, srcB, ftz);
+ 
++            // .FMZ looks at the factors themselves, before the scale below is folded into srcA.
++            Operand zeroFactor = fmz && !isFP64 ? FPFmzZeroFactor(context, srcA, srcB) : null;
++
+             Operand scaleConst = null;
+             if (scale != MultiplyScale.NoScale)
+             {
+@@ -496,6 +500,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             }
+ 
+             Operand res = roundMode != RoundMode.Rn ? FPMultiplyRounded(context, roundMode, srcA, srcB, scaleConst) : context.FPMultiply(srcA, srcB, fpType);
++            if (zeroFactor != null)
++            {
++                res = context.ConditionalSelect(zeroFactor, ConstF(0), res);
++            }
+             res = context.FPSaturate(FPFlushSigned(context, res, ftz), saturate, fpType);
+ 
+             SetDest(context, res, rd, isFP64);
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/HelperFunctionManager.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/HelperFunctionManager.cs
+index 002a2a42..618d2fe4 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/HelperFunctionManager.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/HelperFunctionManager.cs
+@@ -262,6 +262,12 @@ namespace Ryujinx.Graphics.Shader.Translation
+                         Operand bw = context.Load(StorageKind.SharedMemory, id, context.IAdd(colBase, Const(kw)));
+                         acc[j] = context.FPFusedMultiplyAdd(context.UnpackHalf2x16Low(aw), context.UnpackHalf2x16Low(bw), acc[j]);
+                         acc[j] = context.FPFusedMultiplyAdd(context.UnpackHalf2x16High(aw), context.UnpackHalf2x16High(bw), acc[j]);
++
++                        // nxnative: Ampere's f16-accumulator HMMA rounds after each block of 8 products (kw 0..3, then 4..7); mask stops Optimizer.PropagatePack from folding the round away
++                        if (kw == 3)
++                        {
++                            acc[j] = context.UnpackHalf2x16Low(context.BitwiseAnd(context.PackHalf2x16(acc[j], ConstF(0f)), Const(0xffff)));
++                        }
+                     }
+                 }
+ 
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs
+index ab988f70..be0fddee 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BranchElimination.cs
+@@ -7,7 +7,15 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+     {
+         public static bool RunPass(BasicBlock block)
+         {
+-            if (block.HasBranch && IsRedundantBranch((Operation)block.GetLastOp(), Next(block)))
++            if (!block.HasBranch)
++            {
++                return false;
++            }
++
++            BasicBlock nextBlock = Next(block);
++
++            if (IsRedundantBranch((Operation)block.GetLastOp(), nextBlock) &&
++                SamePhiSources(block.Branch, block, nextBlock))
+             {
+                 block.Branch = null;
+ 
+@@ -40,6 +48,84 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+             return current.Dest == next.Dest;
+         }
+ 
++        private static bool SamePhiSources(BasicBlock target, BasicBlock current, BasicBlock nextBlock)
++        {
++            // nxnative: we are in SSA form before PhiFunctions.Remove appends a copy to each phi's source block.
++            // Removing the branch makes `current` fall through `current.Next .. nextBlock` into `target`.
++            // Any block on that fallthrough path that appears in a target phi will execute its phi copy
++            // unconditionally, overwriting whatever value the direct edge `current -> target` carried.
++            // Ssa.InsertPhi records the defining dominator (not always `current` itself), so resolve
++            // `current`'s incoming operand along its immediate-dominator chain.
++
++            foreach (INode node in target.Operations)
++            {
++                if (node is not PhiNode phi)
++                {
++                    continue;
++                }
++
++                Operand fromCurrent = null;
++                bool resolvedCurrent = false;
++
++                for (int index = 0; index < phi.SourcesCount; index++)
++                {
++                    if (!IsOnFallthroughPath(phi.GetBlock(index), current.Next, nextBlock))
++                    {
++                        continue;
++                    }
++
++                    if (!resolvedCurrent)
++                    {
++                        fromCurrent = FindIncomingPhiSource(phi, current);
++                        resolvedCurrent = true;
++                    }
++
++                    Operand fromPath = phi.GetSource(index);
++
++                    if (fromCurrent == null || fromPath == null || !Utils.IsSameOperand(fromCurrent, fromPath))
++                    {
++                        return false;
++                    }
++                }
++            }
++
++            return true;
++        }
++
++        private static bool IsOnFallthroughPath(BasicBlock candidate, BasicBlock first, BasicBlock last)
++        {
++            for (BasicBlock p = first; p != null; p = p.Next)
++            {
++                if (p == candidate)
++                {
++                    return true;
++                }
++
++                if (p == last)
++                {
++                    break;
++                }
++            }
++
++            return false;
++        }
++
++        private static Operand FindIncomingPhiSource(PhiNode phi, BasicBlock current)
++        {
++            for (BasicBlock dom = current; dom != null; dom = dom.ImmediateDominator == dom ? null : dom.ImmediateDominator)
++            {
++                for (int index = 0; index < phi.SourcesCount; index++)
++                {
++                    if (phi.GetBlock(index) == dom)
++                    {
++                        return phi.GetSource(index);
++                    }
++                }
++            }
++
++            return null;
++        }
++
+         private static BasicBlock Next(BasicBlock block)
+         {
+             block = block.Next;
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
+index c0461fc4..5401b907 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
+@@ -977,6 +977,16 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+         // slot, which no constant buffer of the game has (dmsh_build.py turns it into DMSH_KIND_GMEM_MAP). 1 << GmemMapLog2 entries of GmemMapEntryWords words each,
+         // {start lo, start hi, end lo, end hi, delta lo, delta hi, hint, span}, sorted by start; entry 0 is empty (start 0, end 0) and unused entries start at ~0
+         public const int GmemMapCbSlot = 0xff;
++
++        // s2r (Switch2RECOMP Vulkan host): the page table, after the pool table in the same buffer (runtime/nvn/gfx/dmsh_abi.h DMSH_GMEM_PT_*), when the job asks for it
++        // (gmem_pages). L1: one 64-bit entry per 2 MiB guest chunk below 1 << GmemPtAsLog2, at word GmemPtL1Word. An entry is 0 (no pool), a delta (bit 1 set: the pool's
++        // device address minus its guest address, bits 0-3 cleared; device addresses and pool windows are 16-byte aligned), or bit 0 set: an L2 block (entry >> 4) of 512
++        // entries, one per 4 KiB page of the chunk, coded the same, at word GmemPtL2Word. Two dependent loads find any address, where the search took the last entry's
++        // check, a hint and up to 13 steps, and the code is small enough for the drivers to inline at every access (Longshot #2103 / 63f536b did the same for Eden's translator)
++        private static bool S2rGmemPages => Ryujinx.Graphics.Shader.Translation.S2rOptions.GmemPages;
++        private const int GmemPtL1Word = (1 << GmemMapLog2) * GmemMapEntryWords;
++        private const int GmemPtAsLog2 = 37;
++        private const int GmemPtL2Word = GmemPtL1Word + (1 << (GmemPtAsLog2 - 21)) * 2;
+         private const int GmemMapLog2 = 13;
+         private const int GmemMapEntryWords = 8;
+         private const int GmemHintShift = 21;
+@@ -985,6 +995,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+         // cannot know where a store through a loaded pointer lands before the GPU runs it, and it only wants the pools. Read first: a bit is set once, so nearly every store of a shader
+         // that writes a whole frame costs a load, not an atomic (Ocarina of Time's movie compute ran at 41 ms a frame on a hash set of pages, which also ran out of slots)
+         private const int GmemLogCbOffset = 1;
++        // s2r (Switch2RECOMP Vulkan host): the log stays the hash set of guest pages (address >> 12) of nxnative 9507c221c, word 0 set on overflow,
++        // 1 << GmemLogLog2 slots from word 1 (0 = empty), the slot read before the compare-and-swap. A Vulkan host that mirrors pools copies back what a
++        // shader wrote, and a page is what it can afford to copy (runtime/nvn/gfx/dmsh_abi.h DMSH_GMEM_LOG_LOG2)
++        private const int GmemLogLog2 = 10;
++        private const int GmemLogProbes = 8;
+ 
+         // nxnative: a global memory access whose address the search traced to no storage buffer, an address the shader loaded from memory (Donkey Kong Bananza: gsys's vertex
+         // shader that resets the terrain's indirect draw records reads each record's address from a storage buffer). Ryujinx drops such an access (a load reads 0). Here it
+@@ -1058,60 +1073,93 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+                     context.BitwiseAnd(context.ICompareEqual(addrHigh, high), context.ICompareLessUnsigned(addrLow, low)));
+             }
+ 
+-            Operand selected = Local();
+-            Operand lblChosen = Label();
++            Operand lblSkip = Label();
++            Operand deltaLow, deltaHigh;
+ 
+-            // The entry this helper chose last in this invocation, if it holds the address: a shader reads a structure word after word from one pool, so all but the first access of a run
+-            // choose the entry the first one chose (Ocarina of Time's foliage mesh shader 73dc0b90c4082e43, 135 reads, took 10.9 ms of a 683x384 frame). The table's ranges are disjoint
+-            // (nvn_mtl.m gmem_map), so the search below would choose the same entry, and the host binds one table for a whole draw or dispatch. The word starts at 0, the empty entry
+-            int lastBinding = resourceManager.AddRawLastEntryMemory();
+-            Operand last = context.Load(StorageKind.LocalMemory, lastBinding);
+-            Operand lastEntry = context.IMultiply(last, Const(GmemMapEntryWords));
+-            Operand lastHolds;
+-            if (writes)
++            if (S2rGmemPages)
+             {
+-                lastHolds = context.BitwiseAnd(AtOrBelow(MapWord(lastEntry, 1), MapWord(lastEntry, 0)), Below(MapWord(lastEntry, 3), MapWord(lastEntry, 2)));
++                // s2r: the page table (S2rGmemPages). An address at or above the table's reach reads entry 0 of L1, which is always 0 (the guest's first 2 MiB hold no pool)
++                Operand inReach = context.ICompareLessUnsigned(addrHigh, Const(1 << (GmemPtAsLog2 - 32)));
++                Operand chunk = context.BitwiseOr(context.ShiftLeft(addrHigh, Const(32 - 21)), context.ShiftRightU32(addrLow, Const(21)));
++                Operand l1 = context.IAdd(context.ShiftLeft(context.ConditionalSelect(inReach, chunk, Const(0)), Const(1)), Const(GmemPtL1Word));
++                Operand e1 = context.Load(StorageKind.StorageBuffer, mapBinding, Const(0), l1);
++                Operand isL2 = context.ICompareNotEqual(context.BitwiseAnd(e1, Const(1)), Const(0));
++                Operand l2 = context.IAdd(
++                    context.ShiftLeft(context.BitwiseOr(context.ShiftLeft(context.ShiftRightU32(e1, Const(4)), Const(9)), context.BitwiseAnd(context.ShiftRightU32(addrLow, Const(12)), Const(511))), Const(1)),
++                    Const(GmemPtL2Word));
++                Operand w = context.ConditionalSelect(isL2, l2, l1);
++                Operand eLow = context.ConditionalSelect(isL2, context.Load(StorageKind.StorageBuffer, mapBinding, Const(0), w), e1);
++                deltaHigh = context.Load(StorageKind.StorageBuffer, mapBinding, Const(0), context.IAdd(w, Const(1)));
++                context.BranchIfFalse(lblSkip, context.ICompareNotEqual(context.BitwiseAnd(eLow, Const(2)), Const(0)));   // an address in no pool
++                deltaLow = context.BitwiseAnd(eLow, Const(~15));
+             }
+             else
+             {
+-                // The host supplies a span only for ranges within one 4 GiB window.
+-                // Unsigned subtraction rejects addresses below the start in that same
+-                // window. A zero span always takes the exact lookup below.
+-                Operand offset = context.ISubtract(addrLow, MapWord(lastEntry, 0));
+-                lastHolds = context.BitwiseAnd(
+-                    context.ICompareEqual(addrHigh, MapWord(lastEntry, 1)),
+-                    context.ICompareLessUnsigned(offset, MapWord(lastEntry, 7)));
++                Operand selected = Local();
++                Operand lblChosen = Label();
++
++                // The entry this helper chose last in this invocation, if it holds the address: a shader reads a structure word after word from one pool, so all but the first access of a run
++                // choose the entry the first one chose (Ocarina of Time's foliage mesh shader 73dc0b90c4082e43, 135 reads, took 10.9 ms of a 683x384 frame). The table's ranges are disjoint
++                // (nvn_mtl.m gmem_map), so the search below would choose the same entry, and the host binds one table for a whole draw or dispatch. The word starts at 0, the empty entry
++                int lastBinding = resourceManager.AddRawLastEntryMemory();
++                Operand last = context.Load(StorageKind.LocalMemory, lastBinding);
++                Operand lastEntry = context.IMultiply(last, Const(GmemMapEntryWords));
++                Operand lastHolds;
++                if (writes)
++                {
++                    lastHolds = context.BitwiseAnd(AtOrBelow(MapWord(lastEntry, 1), MapWord(lastEntry, 0)), Below(MapWord(lastEntry, 3), MapWord(lastEntry, 2)));
++                }
++                else
++                {
++                    // The host supplies a span only for ranges within one 4 GiB window.
++                    // Unsigned subtraction rejects addresses below the start in that same
++                    // window. A zero span always takes the exact lookup below.
++                    Operand offset = context.ISubtract(addrLow, MapWord(lastEntry, 0));
++                    lastHolds = context.BitwiseAnd(
++                        context.ICompareEqual(addrHigh, MapWord(lastEntry, 1)),
++                        context.ICompareLessUnsigned(offset, MapWord(lastEntry, 7)));
++                }
++                context.Copy(selected, last);
++                context.BranchIfTrue(lblChosen, lastHolds);
++
++                // Else the hint of the address's chunk or a search finds it: one function for every call (RawFindFunction)
++                context.Copy(selected, context.Call(GetRawFindFunction(gtsContext, mapBinding), true, addrLow, addrHigh));
++                context.Store(StorageKind.LocalMemory, lastBinding, selected);
++                Operand found = context.IMultiply(selected, Const(GmemMapEntryWords));
++                context.BranchIfFalse(lblSkip, Below(MapWord(found, 3), MapWord(found, 2)));   // an address in no pool: the entry below it ends below it
++
++                // The last entry's range held it, or the hint's or the search's entry does
++                context.MarkLabel(lblChosen);
++                found = context.IMultiply(selected, Const(GmemMapEntryWords));
++                deltaLow = MapWord(found, 4);
++                deltaHigh = MapWord(found, 5);
+             }
+-            context.Copy(selected, last);
+-            context.BranchIfTrue(lblChosen, lastHolds);
+-
+-            // Else the hint of the address's chunk or a search finds it: one function for every call (RawFindFunction)
+-            context.Copy(selected, context.Call(GetRawFindFunction(gtsContext, mapBinding), true, addrLow, addrHigh));
+-            context.Store(StorageKind.LocalMemory, lastBinding, selected);
+-            Operand found = context.IMultiply(selected, Const(GmemMapEntryWords));
+-            Operand lblSkip = Label();
+-            context.BranchIfFalse(lblSkip, Below(MapWord(found, 3), MapWord(found, 2)));   // an address in no pool: the entry below it ends below it
+-
+-            // The last entry's range held it, or the hint's or the search's entry does
+-            context.MarkLabel(lblChosen);
+-            found = context.IMultiply(selected, Const(GmemMapEntryWords));
+ 
+             if (writes)
+             {
+-                Operand word = context.ShiftRightU32(selected, Const(5));
+-                Operand bit = context.ShiftLeft(Const(1), context.BitwiseAnd(selected, Const(31)));
++                // s2r: a page in a pool is never 0 (the guest's first page is not mapped), so 0 marks an empty slot
++                Operand page = context.BitwiseOr(context.ShiftLeft(addrHigh, Const(20)), context.ShiftRightU32(addrLow, Const(12)));
++                Operand hash = context.ShiftRightU32(context.IMultiply(page, Const(unchecked((int)0x9e3779b1))), Const(32 - GmemLogLog2));
++
+                 Operand lblLogged = Label();
+ 
+-                context.BranchIfTrue(lblLogged, context.ICompareNotEqual(context.BitwiseAnd(context.Load(StorageKind.StorageBuffer, logBinding, Const(0), word), bit), Const(0)));
+-                context.AtomicOr(StorageKind.StorageBuffer, logBinding, Const(0), word, bit);
++                for (int probe = 0; probe < GmemLogProbes; probe++)
++                {
++                    Operand slot = context.IAdd(context.BitwiseAnd(context.IAdd(hash, Const(probe)), Const((1 << GmemLogLog2) - 1)), Const(1));
++                    context.BranchIfTrue(lblLogged, context.ICompareEqual(context.Load(StorageKind.StorageBuffer, logBinding, Const(0), slot), page));
++                    Operand old = context.AtomicCompareAndSwap(StorageKind.StorageBuffer, logBinding, Const(0), slot, Const(0), page);
++                    context.BranchIfTrue(lblLogged, context.BitwiseOr(context.ICompareEqual(old, Const(0)), context.ICompareEqual(old, page)));
++                }
++
++                context.Store(StorageKind.StorageBuffer, logBinding, Const(0), Const(0), Const(1));
+                 context.MarkLabel(lblLogged);
+             }
+ 
+             // A small integer is read or written in its 32-bit word
+             Operand wordLow = isSmall ? context.BitwiseAnd(addrLow, Const(~3)) : addrLow;
+-            Operand hostLow = context.IAdd(wordLow, MapWord(found, 4));
++            Operand hostLow = context.IAdd(wordLow, deltaLow);
+             Operand carry = context.ConditionalSelect(context.ICompareLessUnsigned(hostLow, wordLow), Const(1), Const(0));
+-            Operand hostHigh = context.IAdd(context.IAdd(addrHigh, MapWord(found, 5)), carry);
++            Operand hostHigh = context.IAdd(context.IAdd(addrHigh, deltaHigh), carry);
+ 
+             Operand resultValue = null;
+ 
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Utils.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Utils.cs
+index 47d10dae..3ba87e7b 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Utils.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/Utils.cs
+@@ -34,7 +34,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+             return elemIndexSrc.Type == OperandType.Constant && elemIndexSrc.Value == elemIndex;
+         }
+ 
+-        private static bool IsSameOperand(Operand x, Operand y)
++        public static bool IsSameOperand(Operand x, Operand y)
+         {
+             if (x.Type != y.Type || x.Value != y.Value)
+             {
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/S2rOptions.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/S2rOptions.cs
+new file mode 100644
+index 00000000..c261f276
+--- /dev/null
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/S2rOptions.cs
+@@ -0,0 +1,9 @@
++namespace Ryujinx.Graphics.Shader.Translation
++{
++    // s2r (Switch2RECOMP Vulkan host): options of the job being translated, set by dmsh_xlate before each translation (jobs are translated one after another)
++    public static class S2rOptions
++    {
++        // job key gmem_pages: raw global accesses go through the host's page table (GlobalToStorage.S2rGmemPages)
++        public static bool GmemPages;
++    }
++}

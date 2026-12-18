@@ -1,0 +1,54 @@
+# build output
+bin/
+!/launcher/bin/
+build/
+*.o
+*.a
+!runtime/vp9/win/libvpx.a
+!runtime/vp9/lin/libvpx.a
+!runtime/av1/win/libdav1d.a
+!runtime/av1/lin/libdav1d.a
+!runtime/opus/win/libopus.a
+!runtime/opus/lin/libopus.a
+*.exe
+*.dll
+*.so
+*.bin
+SwitchRecomp.exe
+anygame.exe
+runtime/edenvk/build*/
+runtime/edenvk/lin/
+runtime/edenvk/win/
+runtime/snxvk/obj_*/
+
+# downloaded by Install.bat / Install.sh / tool/get_deps.py
+python/
+gcc/
+tcc/
+tool/deps/
+external/
+dotnet/
+lib/
+dist/
+_downloads/
+
+# games and their output
+games/
+captures/
+logs/
+shader_cache/
+/performance.txt
+/threads.txt
+*_nvn/
+*.log
+*.ini
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# the shader translator is shipped in the repository
+!tools/nxshader/xlate_bin/*.dll
+!tools/nxshader/xlate_bin/dmsh_xlate
+tools/texprep/texprep

@@ -1,0 +1,9 @@
+Noto Sans (Regular, Medium, Bold, Black), bundled 2026-12-03 so Game Shelf looks the same on every PC (a14: Ubuntu and
+Debian have no Noto Sans and fell back to DejaVu).
+Upstream: Noto fonts by Google, https://notofonts.github.io (github.com/notofonts/latin-greek-cyrillic), release 2026.10.01,
+files unedited (taken from Arch Linux's noto-fonts 1:2026.10.01-1 package).
+License: SIL Open Font License 1.1, as each font file says (name table ID 13); OFL.txt = the standard text with Noto's copyright line. (Arch's package LICENSE file is Apache-2.0: that covers Noto's build tools, not these fonts.)
+5d4d9e0ded710a4603e10afebfce2c2d56fa0d216890e8915511d2a53a004c1c  fonts/NotoSans-Black.ttf
+1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913  fonts/NotoSans-Bold.ttf
+635d93d1131d791f2576de90b3bb0f7cdf61929906e8420a61b5f7f8e76420bb  fonts/NotoSans-Medium.ttf
+478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823  fonts/NotoSans-Regular.ttf

@@ -1,0 +1,98 @@
+# The Legend of Zelda: Ocarina of Time (0400486024DEC000), code patches lifted into the generated C (format: gamepatch.py).
+# Sites and their meaning are nxnative's findings (dm/games/0400486024DEC000/patches.py @ 47578de, https://github.com/seedds/nxnative,
+# MIT, (c) seedds), for update v131072 (main build e0f3ccfa...). The frame step is a hook of this runtime (runtime/patches.c).
+
+# ---- Game speed ----
+# Once a frame main+0x6e6be0 divides the game's base rate (60.0, or 30.0) by its integer frame rate (fdiv s8, s1, s0 at +0xe4) and hands
+# the ratio to the time object the game steps by. The frame's real duration never enters it, so below 60 FPS the game played in slow
+# motion. The hook gives base × (real frame time in vsyncs, smoothed, 1 to 6) / 60.
+set framestep NXRT_FRAME_STEP 1
+site framestep main e0f3ccfa 6e6cc4 1e201828 hook frame_step
+
+# ---- Movies ----
+# The movie player takes at most one picture a frame, so frames longer than a vsync left the picture behind its sound for good (our
+# movies ran at ~90% speed with the sound ending first). nxnative's three cuts:
+#  1. the player's constructor (main+0x3b5cec0): pictures a frame = its value for an argument of 2 or more (cinc w8, w28, ge -> mov w8, #2)
+#  2. the update (main+0x3b5ca60): cap 3 pictures a frame (ldr w9, [x0, #0x20] -> mov w9, #3); the limit itself also sizes the decoder pipeline
+#  3. both draws (main+0x3b5c710, main+0x3b5c870): the movie's frame, which the subtitles, voice lines and title logo follow, is the
+#     pictures the player has taken (ldr w8, [x20, #0x2f8]; add w8, w8, #1 -> ldr x8, [x20, #0x10]; ldr w8, [x8, #0xc])
+set movie NXRT_MOVIE_CUTS 1
+site movie main e0f3ccfa 3b5d084 1a9cb788 words 52800048
+site movie main e0f3ccfa 3b5cb20 b9402009 words 52800069
+site movie main e0f3ccfa 3b5c7c4 b942fa88 words f9400a88
+site movie main e0f3ccfa 3b5c7c8 11000508 words b9400d08
+site movie main e0f3ccfa 3b5c908 b942fa88 words f9400a88
+site movie main e0f3ccfa 3b5c90c 11000508 words b9400d08
+
+# ---- 3D render scale ----
+# nxloader.py's built-in patch (Lichii's "Max Resolution", main+0x805bd0 tbz -> b) puts the game on its fixed-resolution path, because
+# its GPU-time controller misjudged PC GPUs and fell to 480p. That path's scale is a constant (main+0x806420: mov w9, #0x3f800000, 1.0),
+# so the 3D rendered at the full 2560x1440 output: 1.78x the pixels of the console's docked largest size, 1920x1080 (3/4 of the
+# output; the game's ResolutionParam BaseResolution, its 3/4-scale upscale pass). 0.75 is the console's docked size (Lichii's
+# render scale "Performance", the same word: mov w9, #0x3f400000); the host's NDSR stand-in scales it up (FXAA + linear blit).
+# The hook loads w9 with NXRT_RENDER_SCALE (0.25-1.0, default 0.75 = the console's docked size; 1.0 = the full output; Ocarina's game.tsv sets 1.0), and
+# `swrctl scale <f>` changes it while the game runs. NXRT_RENDER_SCALE_CONSOLE=0 turns the set off: the game's 1.0 constant.
+set render_scale NXRT_RENDER_SCALE_CONSOLE 1
+site render_scale main e0f3ccfa 806420 52a7f009 hook render_scale
+
+# ---- Mouse camera ----
+# The player camera's update (main+0x624c80, a virtual method, the camera in x0) is hooked before it reads its angles, at the prologue's
+# mov x20, x1 (+0x38), which the hook does itself. runtime/mouse_cam.c turns the camera's yaw and pitch by the captured mouse when
+# ini mouse_camera=native (default stick: the hook then only does the move). The function and the camera's fields are the
+# Hookshot/Longshot projects' findings for this build (e0f3ccfa; Longshot game/sites, f_80644c80 = main+0x624c80; facts only).
+set mouse_camera NXRT_MOUSE_CAMERA_HOOK 1
+site mouse_camera main e0f3ccfa 624cb8 aa0103f4 hook mouse_camera
+
+# ---- Neighbouring-map preload ----
+# The OptimizeChangeBank manager's per-frame update (main+0x3299880, vtable main+0x4ba1a28 slot 6) chooses the neighbouring map to
+# preload during play at csel w21, w17, w15, gt (+0x51c; bit 31 of w21: none). The hook makes the choice itself and turns it to
+# none when the manager's layout is the known one (runtime/patches.c ocb_choice): no preloading while walking, an area loads behind
+# its fade when entered. Longshot's finding for this build (e0f3ccfa; f_832b9880 +0x548 is our main+0x3299dc8, the tbnz w21 after
+# this site; facts only). On by default (Longshot's default too): the replay A/B (research/steady, 12-05, 6 runs against 6) had
+# +1.5 fps, p95 -6 ms, p99 -10 ms in play; an area's black screen can be a little longer. NXRT_OCB_NO_PRELOAD=0: the game's preload.
+set ocb_no_preload NXRT_OCB_NO_PRELOAD 1
+site ocb_no_preload main e0f3ccfa 3299d9c 1a8fc235 hook ocb_choice
+
+# ---- GPU-only pools ----
+# Two pools the game's CPU never touches are made CPU_NO_ACCESS, so the host keeps no CPU view of them in step: the unmapped
+# descriptor pool (main+0x946440, mov w1, #0x22 at +0x130: CPU_UNCACHED|GPU_CACHED -> CPU_NO_ACCESS|GPU_CACHED, 0x21) and the 4 KB
+# NVNevent pool (main+0xf49040, mov w1, #0x12 at +0x24c: CPU_UNCACHED|GPU_UNCACHED -> CPU_NO_ACCESS|GPU_UNCACHED, 0x11; the same
+# instruction at +0x3e4 feeds nvnBufferMap and stays). Longshot's finding for this build (pool.descFlags / pool.eventFlags,
+# f_80966440 / f_80f69040, PR #2902; facts only). Off: worse in the replay A/B (12-05: slow frames 118/123/72 against 80/83/60;
+# our pool sync was already cheap). NXRT_GPU_ONLY_POOLS=1 turns it on.
+set gpu_only_pools NXRT_GPU_ONLY_POOLS 0
+site gpu_only_pools main e0f3ccfa 946570 52800441 words 52800421
+site gpu_only_pools main e0f3ccfa f4928c 52800241 words 52800221
+
+# ---- Present poll ----
+# The present (main+0x5702c0) waits for its frame's NVN event by SleepThread(1 ms) and a read again; the hook at the sleep's span
+# (add x0, x9, x8, lsr #63 at +0x254) waits for the event in 50 us looks (at most 2 ms) and gives the sleep 0 once it is set
+# (runtime/patches.c present_poll). Longshot's finding for this build (present.eventPoll / present.pollSleep, f_805902c0; facts
+# only). Off: the replay A/B (12-05, 3 rounds) showed no gain (the present waits 1.4 ms on average, its frame ready within 2 ms
+# only 43% of the time). NXRT_PRESENT_POLL=1 turns it on.
+set present_poll NXRT_PRESENT_POLL 0
+site present_poll main e0f3ccfa 570514 8b48fd20 hook present_poll
+
+# ---- Frame limiter's second wait ----
+# The frame limiter (main+0x40cd20) waits a second time, endlessly, for the sync at [module+0x180]+0x78 when module+0x50 is 2 and
+# that object's +0x10 is 1: 100-130 times in the 85 s replay window, 12-17 ms each (a drain of translation + GPU, one long frame).
+# The hook at the sync's load (ldr x0, [x8, #0x78], +0x100) logs the trigger and gives the wait NXRT_FRAME_DRAIN_US (default 0:
+# answered at once; -1: the game's own endless wait). It is the limiter's every-frame wait (6700 calls in 127 s), long only when the
+# pipeline is behind. A/B 12-05: p99 -10 ms alone, +0.3 fps; with no preload + reserved core 36 slow frames against 48, within noise
+# otherwise. Off by default (it lets the game run further ahead of the GPU); NXRT_FRAME_DRAIN=1 turns it on (runtime/patches.c).
+set frame_drain NXRT_FRAME_DRAIN 0
+site frame_drain main e0f3ccfa 40ce20 f9403d00 hook frame_drain
+
+# ---- Sound stop queue's lock (e2, 2026-12-16) ----
+# The sound manager's stop queue (module +0x128 count, +0x12c room, +0x130 nodes, +0x138 free list) is locked by its update
+# (main+0x3310fc0: LockMutex on module+0x30) and its other users, but its adder (main+0x33116a0) appends with no lock: on another
+# thread during the update that was a rare crash (a node read before it was written). Longshot's finding for this build (commit
+# 0bedaaad, its issue 3455, the Lost Woods crash; facts only). The hooks take the module's mutex with the game's own LockMutex
+# around the adder's queue part only (runtime/patches.c sound_queue_lock). NXRT_SOUND_QUEUE_LOCK=0: as shipped.
+set sound_queue_lock NXRT_SOUND_QUEUE_LOCK 1
+site sound_queue_lock main e0f3ccfa 33116ec b9412aa8 hook sound_queue_lock
+site sound_queue_lock main e0f3ccfa 3311740 a9424ff4 hook sound_queue_unlock
+# A test of the same mechanism where it runs every frame (the adder runs about twice in a play-through): the queue's update takes and
+# gives back its mutex from a hook at its first instruction (pacibsp, a hint) before locking it itself. Off; NXRT_SOUND_QUEUE_TEST=1.
+set sound_queue_test NXRT_SOUND_QUEUE_TEST 0
+site sound_queue_test main e0f3ccfa 3310fc0 d503237f hook sound_queue_selftest

@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+mkdir -p "$ROOT/build"
+
+# The case pictures are Cycles renders (bin/render-room); they aren't redone on every build.
+for f in layout.js case-spine.png case-cover.png case-tray.png case-inside.png; do
+    if [ ! -f "$ROOT/src/generated/$f" ]; then
+        echo "src/generated/$f is missing: run bin/render-room first" >&2
+        exit 1
+    fi
+done
+
+cd "$ROOT/build"
+
+qmake6 "$ROOT/gameshelf.pro"
+make -j"$(nproc)"
+
+echo "Built $ROOT/build/gameshelf"

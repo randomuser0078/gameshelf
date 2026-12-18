@@ -1,0 +1,76 @@
+# Taken from nxnative dm/games/0400486024DEC000/game.tsv @ 47578ded0 (https://github.com/seedds/nxnative, MIT, (c) seedds); keys this runtime
+# does not read are kept so the file stays comparable with nxnative's. This runtime's own keys are at the end.
+
+# The Legend of Zelda: Ocarina of Time (Switch 2, update v131072)
+# Nintendo EPD's engine (sead / agl / gsys, Phive; project Owl, the Tears of the Kingdom engine's file layout), SDK 22.2.8 built for the Switch 2 (Ounce), NVN2 (Ampere shaders); modules main + subsdk0 (movie) + sdk.
+# Packed from a NUP container (scripts/pack_nup.py). Shaders: Shader/*.Nin_Ounce_NVN2.bfsha.zs (BNSH with Ampere code).
+
+# ---- Identity ----
+title_id	0400486024DEC000
+program_id	0400486024DEC000
+
+# ---- App ----
+name	The Legend of Zelda: Ocarina of Time
+ipa	ZeldaOcarinaOfTime.ipa
+app_category	public.app-category.adventure-games
+pad_layout	full
+
+# ---- Versions ----
+build	v131072	1.1.1	main=e0f3ccfaf50065ae4ea01eb5aeb13b1a	subsdk0=b0110087a7b339ef74588d3bd0b4dd5d	sdk=1643a838814f9c10c696f930ed681e7f
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+modules	main subsdk0 sdk
+romfs_marker	Pack/ZsDic.pack.zs
+zip_store	.zs:.bwav:.webm:.metallib
+
+# ---- Memory ----
+# The Switch 2 leaves games 9 GB of its 12 GB (Donkey Kong Bananza's figure). The NPDM declares 48 MB of system resource, so virtual address memory is on.
+# 256 MiB in front + 8 GiB heap + 256 MiB stacks + 8 GiB alias region. At 4 GiB the Chamber of Sages transition runs out of room for a 50.03 MiB address region (#3103).
+mem_reserve	0x420000000
+mem_alias	0x200000000
+mem_map_limit	on
+mem_stack	0x10000000
+app_pool	0x240000000
+sys_resource	0x3000000
+
+# ---- Shader split (shader_split.py) ----
+shader_groups	/Shader/=shader /Effect/=effect /Lib/=lib /UI/=layout
+shader_note	Ocarina of Time shaders
+
+# ---- Frame rate ----
+# The game steps its time by a frame ratio, its base rate / its frame rate, whatever the frame took: frames longer than a vsync played in slow motion. The ratio takes the host's
+# frame step instead (MATCH_FRAME_STEP in patches.py, found by its function on any build that keeps it): 1 vsync at 60 fps, 2 when 60 does not hold, so game time = real time
+fps_target	60
+
+# ---- Graphics ----
+draw_barriers	game
+# As Tears of the Kingdom: the terrain's height, blend and hole maps are written by the CPU into textures after they are created. Without these keys they stay zero: holes in the ground and the wrong materials
+tex_flush_upload	on
+tex_dirty_upload	on
+
+# ---- Game Shelf (Vulkan renderer) ----
+# (NXRT_VK_PARK_FINISH, the GPU drained at every parked event wait, is no longer needed: the white veil and the foliage blink came from the replay
+# reading render conditions and indirect dispatch sizes on the CPU before the GPU work writing them had completed; fixed in general in vk_replay.c,
+# rc_inflight and dispatch_c0_gpu. The drain itself kept the foliage blinking)
+# Its two 256x256 sky tables are drawn into (vk_tex.c vkt_to_gpu): without them the scene's ambient light is 0
+# runtime default since 2026-11-24: NXRT_VK_TO_GPU 1
+# The two culling dispatches that clear and refill their multi-MB list buffers run with them in VRAM (copied in, then back): in system memory
+# (placed pools) c109d8aa took 9.9 ms and 510c344f 3.5 ms a frame in Hyrule Field; staged, GPU 35 -> 25 ms, 24 -> 29 FPS. Staging the rest of the
+# culling family loses (their copies cost more than their accesses)
+env	NXRT_VK_STAGE_RW 16384
+env	NXRT_VK_STAGE_RW_SHADERS c109d8aafce9a7f3,510c344f1b4e4e55
+# VRAM mirrors for the placed pools with NVN flags 0x24 that the GPU only reads (placed_mirror 2: a pool the GPU writes goes back to system memory).
+# Hyrule Field (castle gate), 2026-11-23: render passes 9.5 -> 7.0 ms, GPU 18.9 -> 16.7 ms, 45 -> 49 FPS, picture identical. Mirroring every pool: 45.5 FPS
+# (the other flag sets are rewritten by the CPU every frame and cost more to keep in sync than they save)
+# runtime default since 2026-11-24: NXRT_VK_PLACED_MIRROR 2
+# runtime default since 2026-11-24: NXRT_VK_PM_FLAGS 36
+# GPU-written placed pools of 1 MB or more keep their VRAM mirror; pages the GPU keeps writing become the device's, fetched only if the CPU touches them
+# (vk_mem.c placed_wrote_lazy). Hyrule Field: dispatches 9.1 -> 3.5 ms, GPU work 14.9 -> 9.2 ms, 51 -> 52.5-53.5 FPS. Pools under 1 MB (CPU-reset counters
+# and records) flickered the background foliage and slowed the terrain pass 1.5 -> 11 ms, so they stay in system memory
+# runtime default since 2026-11-24: NXRT_VK_PM_LAZY 1
+# NXRT_VK_PM_LAZY_MIN_KB 1024: runtime default since 2026-11-24
+# 3D render scale (patches.tsv render_scale): full output size. 2026-11-24, GPU work 9-10 ms: 2560x1440 holds 60 FPS in Hyrule Field and the Market
+# (+1.1 ms GPU over 0.75). NXRT_RENDER_SCALE=0.75 = the console's docked size; swrctl scale <f> live
+env	NXRT_RENDER_SCALE 1.0

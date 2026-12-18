@@ -1,0 +1,11 @@
+The bundled Python (recomp/python) is python-build-standalone's CPython 3.14.10, build 20261201, unmodified apart from
+files left out (tools/release/pins.json, "python"). It is linked with the libraries whose licence texts are the files
+beside this one. They are copied unchanged from the python/licenses folder of that project's "full" archive of the same
+build:
+
+  https://github.com/astral-sh/python-build-standalone/releases/download/20261201/
+      cpython-3.14.10+20261201-x86_64-unknown-linux-gnu-pgo+lto-full.tar.zst
+  sha256 a302dcf98d9950dafdc2e724040f683957d776666d0a915e510b49d3809c607e
+
+CPython's own licence is recomp/python/lib/python3.14/LICENSE.txt. The Tcl/Tk libraries named here are not shipped
+(make_release.py leaves them out with the rest of Tk).

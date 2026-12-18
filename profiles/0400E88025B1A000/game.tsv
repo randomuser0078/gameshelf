@@ -1,0 +1,57 @@
+# Star Fox (Switch 2, update v131072 = "2.0.0"). Taken over from nxnative dm/games/0400E88025B1A000/game.tsv (MIT), which plays it on the Mac.
+# A custom engine ("Viper": vfs, vrender, vjob, vscript, vspirv prefixes; project "eclipse"), SDK 21.4.4 built for the Switch 2, NVN2 with DLSS.
+# Wwise 2024.1 audio, Bullet physics. Modules main, sdk, subsdk0 (movie), subsdk3 (nn::camera); subsdk1 (libc), subsdk2 (DLSS) not imported by main.
+# The RomFS is one 15.6 GB archive, data.zip (VZIP index, then a Zip64 archive whose members are 64 KB LZ4-chained chunks), plus veclipse_build.cvar.
+# Its 2,828 shaders are data.zip members (_vrender_shader_binary_t: 1,480 vertex, 1,300 pixel, 48 compute, one stage each, paired at draw time):
+# tools/nxshader/nxs_prebuild.py reads them in place (scan_zip / viper_shader).
+#
+# What other ports learned about this game (SpaceAnimalsRecomp docs/DEV-NOTES.md; notes: s2r-builds/research/starfox-refs-2026-11-24.md):
+# - its own watchdog stops the game when the simulation shows no progress for ~74 s on the guest clock ("vgame_sim appears dead"): long stalls (cold shader compiles) must not let the guest clock run on
+# - level changes free pools, UnmapPhysicalMemory, then map the next level's pools at the SAME addresses: nothing keyed by address may outlive the pool
+# - texture objects are finalized and their memory reused all the time: images must be freed / re-checked, or video memory grows without end
+# - the shipped cvar renders the 3D at half the output (render.resolution_scale_console=0.5) and upscales it with NDSR
+
+# ---- Identity ----
+title_id	0400E88025B1A000
+program_id	0400E88025B1A000
+
+# ---- App ----
+name	Star Fox
+pad_layout	full
+
+# ---- Versions ----
+build	v131072	v131072	main=a7730d0f74d168d90422354c8317f76f	subsdk0=593524e167fecd3c7a42a184c9da3963	subsdk3=973102ab6bb2be3dc4f0c3a4c9e7e1c4	sdk=41d4de4a3b78214ad20c896960df0e5e
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+modules	main subsdk0 subsdk3 sdk
+romfs_marker	data.zip
+zip_store	.zip:.metallib
+
+# ---- Memory ----
+# The Switch 2's 9 GB. The NPDM declares 16 MB of system resource, so virtual address memory is on, and main never sets a heap: the game maps its memory
+# with MapPhysicalMemory into the alias region (nxnative measured up to +8.26 GB mapped, 6.78 GB at most at once, through the tutorial).
+# Our Switch 2 layout already fits it (mem.c mem_layout_nx2: 60 GB alias region; kernel.c mem_total: 9 GB pool), so these are nxnative's values, kept for reference.
+mem_reserve	0x550000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0x240000000
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/data.zip=shader
+shader_note	Star Fox shaders
+
+# ---- Graphics ----
+# The game calls nvnDeviceSetDepthMode with near = 0 before its first frame.
+depth_mode	zero
+
+# ---- Runtime switches ----
+# Ocarina/DKB's memory settings. TO_GPU is required here: the two 64x64x64 colour LUTs are CPU-written, then filled by a compute kernel once at start;
+# without TO_GPU their images never get storage use, the kernel's writes are lost and every frame is black. With the four: title screen correct, 60 FPS.
+# Third game they help (Ocarina, DKB, Star Fox): candidates for the general defaults.
+# runtime default since 2026-11-24: NXRT_VK_TO_GPU 1
+# runtime default since 2026-11-24: NXRT_VK_PLACED_MIRROR 2
+# runtime default since 2026-11-24: NXRT_VK_PM_FLAGS 36
+# runtime default since 2026-11-24: NXRT_VK_PM_LAZY 1

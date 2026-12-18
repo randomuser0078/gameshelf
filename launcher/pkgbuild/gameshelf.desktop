@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Game Shelf
+Comment=Play your recompiled Switch and Switch 2 games from a shelf
+Exec=gameshelf
+Icon=gameshelf
+Terminal=false
+Categories=Game;
+StartupWMClass=gameshelf
