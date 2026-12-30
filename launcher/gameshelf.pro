@@ -5,7 +5,7 @@ TARGET = gameshelf
 TEMPLATE = app
 # b16: Game Shelf's version, the same as the recompiler's runtime/version.h (tools/release/make_release.py refuses a release
 # where they differ); CHANGELOG.md in the recompiler says what each version changed
-VERSION = 0.1.15
+VERSION = 0.1.20
 DEFINES += GS_VERSION=\\\"$$VERSION\\\"
 
 HEADERS += \

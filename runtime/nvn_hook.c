@@ -509,6 +509,10 @@ void swr_nvn_frame(void) {
   swr_present_pace(iv);
   u64 waited = swr_run_ns() - t0;
   g_frames++;
+  {
+    extern void cheats_frame(void);
+    cheats_frame();   /* runtime/cheats.c: one test unless ini cheats=1 */
+  }
   swr_vt_frame();
   g_swr_present_seq++;
   input_rec_present(iv);

@@ -26,6 +26,13 @@ def atomic_write(path, data):
     os.replace(tmp, path)
 
 
+def big_payload_unfixed(meta):
+    """a task or mesh shader with a payload past Vulkan's 16384 bytes, translated before such payloads went through a buffer (nxs_spv.py MeshStage, b64): made again.
+    Asked here so the chain, and with it every other shader of every game, stays. The runtime asks the same (gfx/nxs_rt.c load)"""
+    i = meta.get('mesh') or {}
+    return i.get('payload', 0) > 16384 and (i.get('kind') == 'ts' or bool(i.get('task'))) and not any(b.get('nvn', {}).get('kind') == 'payload_buf' for b in meta.get('bindings', []))
+
+
 class Cache:
     def __init__(self, root):
         self.root = root
@@ -80,6 +87,7 @@ class Cache:
             if os.path.exists(cp):
                 with open(cp) as f: chain = f.read().strip()
         if meta.get('cache', {}).get('chain') != chain: return None
+        if big_payload_unfixed(meta): return None
         with open(base + '.spv', 'rb') as f: return f.read(), meta
 
     def gc(self):

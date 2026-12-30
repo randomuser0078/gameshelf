@@ -1,5 +1,8 @@
 // Pipelines for the replay (vk_pipe.h). The NVN → Vulkan rules follow nxnative's Metal replay (nvn_mtl.m pso_desc and its helpers) where Metal and
 // Vulkan meet; the enumerant values are the NVN header's and the Vulkan specification's.
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "vk_pipe.h"
 #include "vk_hmap.h"
 #include "vk_flight.h"
@@ -912,7 +915,8 @@ static void manifest_close(void) {
 
 typedef struct { char sh[5][64]; uint8_t tail[sizeof(vkp_gkey)]; uint16_t tn; uint8_t cs; } pw_ent;
 static struct { pw_ent *e; int n, cap; _Atomic int next, skipped, threads; _Atomic int stop; swr_thread *th[8]; int nth; uint64_t t0;
-                char (*ck)[17]; int nck; _Atomic int cnext, cmade, cfail; int cbuilt; swr_lock clk; FILE *cdone; uint64_t ct0; } g_pw;
+                char (*ck)[17]; int nck; _Atomic int cnext, cmade, cfail; int cbuilt; swr_lock clk; FILE *cdone; uint64_t ct0;
+                _Atomic unsigned char *late; _Atomic int lnext, nlate; } g_pw;   // late: the listed big compute pipelines, made after the graphics ones (pw_main)
 static void pw_read(const char *path, const char *what) {   // the entries of one list (lines seen before are not listed again)
     FILE *f = swr_fopen(path, "rb"); if (!f) return;
     char l[2048]; int n0 = g_pw.n;
@@ -1123,6 +1127,7 @@ static int pw_low_memory(void) {
     return kb >= 0 && kb / 1024 < min_mb;
 }
 
+static int pw_big_cs(const vks_shader *cs) { int big = vkc_int("cs_bg_words", 200000); return big && cs->spv_words >= (uint32_t)big; }
 static unsigned __stdcall pw_main(void *a) {
     (void)a;
     swr_thread_name("vk pipeline prewarm");
@@ -1137,12 +1142,32 @@ static unsigned __stdcall pw_main(void *a) {
             break;
         }
         pw_ent *e = &g_pw.e[i]; int missing = 0; VkPipelineLayout l;
-        if (e->cs) { const vks_shader *cs = pw_shader(e->sh[0], &missing); if (cs) vkp_compute(cs, &l); else atomic_fetch_add(&g_pw.skipped, 1); continue; }
+        if (e->cs) { const vks_shader *cs = pw_shader(e->sh[0], &missing);
+            if (!cs) { atomic_fetch_add(&g_pw.skipped, 1); continue; }
+            // A big compute pipeline (cs_bg_words and up: the upscaler networks of Sports Resort and Splatoon Raiders, 30 to 75 s each on a cold NVIDIA
+            // cache) is left for after the graphics ones: listed first with the other compute pipelines, a handful of them kept both prewarm threads
+            // busy for minutes while 3075 graphics pipelines waited (Sports Resort after a driver update, 2026-12-28: 41 of 3129 made in 150 s, the
+            // rest compiled where drawn, 35 to 55 FPS). The game does not wait for a big one anyway: its dispatch is stood in for until it is ready
+            // (vkp_compute_try). NXRT_VK_PREWARM_BIG_CS_LAST=0: in the list's order, as before
+            if (g_pw.late && pw_big_cs(cs)) { atomic_store(&g_pw.late[i], 1); atomic_fetch_add(&g_pw.nlate, 1); continue; }
+            vkp_compute(cs, &l); continue; }
         vkp_gkey k; memset(&k, 0, sizeof k);
         for (int s = 0; s < 5 && !missing; s++) k.sh[s] = pw_shader(e->sh[s], &missing);
         if (missing || (!k.sh[0] && !k.sh[4])) { atomic_fetch_add(&g_pw.skipped, 1); continue; }
         memcpy((uint8_t *)&k + offsetof(vkp_gkey, cfmt), e->tail, e->tn);
         vkp_graphics(&k, &l);
+    }
+    // the big compute pipelines left for now (above): every thread takes them from here once the list is through
+    if (g_pw.late && !atomic_load(&g_pw_mem_stop)) {
+        static _Atomic int said; if (atomic_load(&g_pw.nlate) && !atomic_exchange(&said, 1))
+            VKLOG("pipeline prewarm: the listed graphics pipelines are through; now the big compute pipelines left for last (NXRT_VK_PREWARM_BIG_CS_LAST=0: in the list's order)");
+        for (;;) {
+            int i = atomic_fetch_add(&g_pw.lnext, 1);
+            if (i >= g_pw.n || atomic_load(&g_pw.stop)) break;
+            if (!atomic_load(&g_pw.late[i])) continue;
+            int missing = 0; VkPipelineLayout l; const vks_shader *cs = pw_shader(g_pw.e[i].sh[0], &missing);
+            if (cs) vkp_compute(cs, &l);
+        }
     }
     if (!atomic_load(&g_pw_mem_stop)) { cs_prewarm(); gpl_aot(); }
     if (atomic_fetch_sub(&g_pw.threads, 1) == 1 && !atomic_load(&g_pw.stop) && !atomic_load(&g_pw_mem_stop)) {
@@ -1177,8 +1202,17 @@ void vkpl_prewarm_start(void) {
     }
     if (!g_pw.n && !cs_prewarm_on() && !aot_on()) return;   // (the ahead-of-time parts pass runs on these threads too)
     swr_lock_init(&g_pw.clk);
-    // NXRT_VK_PREWARM_THREADS (default 2 while a game runs; the pipelines-only run before play, 4): 1 to 8
-    g_pw.nth = 2; if ((e = getenv("NXRT_VK_PREWARM_THREADS")) && atoi(e) > 0) g_pw.nth = atoi(e) > 8 ? 8 : atoi(e);
+    { const char *bl = getenv("NXRT_VK_PREWARM_BIG_CS_LAST"); if (!(bl && *bl == '0') && g_pw.n) g_pw.late = calloc((size_t)g_pw.n, 1); }
+    // NXRT_VK_PREWARM_THREADS (default 2 while a game runs, 4 while its pipeline cache is not complete; the pipelines-only run before play, 4): 1 to 8
+    g_pw.nth = 2;
+#ifndef _WIN32
+    // A pipeline cache that is empty or was never completed (a new driver, a new game): 4 threads on a PC with 8 or more logical CPUs, so the
+    // listed pipelines are there sooner. Sports Resort from an empty NVIDIA cache, 2026-12-28: 2 threads had its 3075 graphics pipelines after
+    // 65 s (53.9 FPS over the check's 150 s), 4 after 37 s (60.0 FPS, every frame of the baseline). With a completed cache 2, as before
+    if (!vkpc_complete() && sysconf(_SC_NPROCESSORS_ONLN) >= 8) g_pw.nth = 4;
+#endif
+    if ((e = getenv("NXRT_VK_PREWARM_THREADS")) && atoi(e) > 0) g_pw.nth = atoi(e) > 8 ? 8 : atoi(e);
+    VKLOG("pipeline prewarm: %d threads (%s; NXRT_VK_PREWARM_THREADS)", g_pw.nth, vkpc_complete() ? "this device's pipeline cache is complete" : "this device's pipeline cache is empty or was never completed");
     g_pw.t0 = now_ns(); atomic_store(&g_pw.threads, g_pw.nth);
     for (int i = 0; i < g_pw.nth; i++) g_pw.th[i] = swr_thread_start(pw_main, NULL, 0);
 }
@@ -1194,7 +1228,7 @@ static void prewarm_stop(void) {
     atomic_store(&g_pw.stop, 1);
     for (int i = 0; i < 8; i++) if (g_pw.th[i]) { swr_thread_join(g_pw.th[i], SWR_FOREVER); swr_thread_close(g_pw.th[i]); g_pw.th[i] = NULL; }
     if (g_pw.cdone) fclose(g_pw.cdone);
-    free(g_pw.e); free(g_pw.ck); memset(&g_pw, 0, sizeof g_pw);
+    free(g_pw.e); free(g_pw.ck); free(g_pw.late); memset(&g_pw, 0, sizeof g_pw);
 }
 
 int vkpl_init(void) {

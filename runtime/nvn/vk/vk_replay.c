@@ -1561,6 +1561,18 @@ static uint32_t tex_arr_fill(const vks_shader *sh, const vks_bind *b, int st, Vk
                 b->count, total, b->partial ? " (partially bound)" : "", nh); } }
     return total;
 }
+// Task payloads past Vulkan's 16384 bytes (Switch Sports Resort's water: up to 28 KB; tools/nxshader/nxs_spv.py MeshStage, b64) go through this ring: the task
+// shader takes its place from word 0 by an atomic add, the mesh shaders it launches read it there. 64 MB holds over 2,300 of the largest: far more tasks than a GPU
+// has in flight at once, so a place is free again long before the ring comes round. Made at the first shader that binds it. What it holds at first does not matter
+enum { PAYBUF_WORDS = 1 << 24, PAYBUF_HEAD = 4, PAYBUF_TAIL = 16384 + 256 };   // nxs_spv.py RING_WORDS, RING_HEAD; the tail: one u16-sized payload past the end
+static VkBuffer paybuf(void) {
+    static int state; static VkBuffer b; static vk_alloc m;
+    if (!state) {
+        state = mkbuf((VkDeviceSize)(PAYBUF_HEAD + PAYBUF_WORDS + PAYBUF_TAIL) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &b, &m, "large task payloads") ? -1 : 1;
+        if (state > 0) VKLOG("mesh shaders: task payloads over 16 KB go through a %d MB buffer", PAYBUF_WORDS >> 18); else { b = VK_NULL_HANDLE; VKRED("mesh shaders: no memory for the large task payloads: their draws are left out"); }
+    }
+    return b;
+}
 static VkDescriptorSet write_set_(const vks_shader *sh, int st, int *swrites) {
     g_ntarr = 0;
     PH0(); VkDescriptorSet ds = dset_alloc(sh->dsl); PH1(PH_WS_ALLOC);
@@ -1618,6 +1630,7 @@ static VkDescriptorSet write_set_(const vks_shader *sh, int st, int *swrites) {
                 if (sh->gmem_load) g_gm_load = g_gm_frame;
                 x->pBufferInfo = o; break;
             }
+            if (b->kind == VKB_PAYBUF) { VkBuffer pb = paybuf(); if (!pb) return VK_NULL_HANDLE; *o = (VkDescriptorBufferInfo){pb, 0, VK_WHOLE_SIZE}; x->pBufferInfo = o; break; }
             VkBuffer bb; VkDeviceSize oo;
             // A buffer bound with size 0 is still the memory at its address: an NVN shader holds the address (c0) and reads and writes through it, the size is only what the
             // driver tells the shader. Donkey Kong Bananza binds the list its depth-sampling dispatch appends to this way (0x440 bytes the CPU reads back every frame), and

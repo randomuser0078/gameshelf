@@ -23,7 +23,9 @@ import argparse, collections, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-BUILDS = os.path.expanduser('~/Projects/s2r-builds')
+sys.path.insert(0, HERE)
+import swrpaths   # the games folder (SWR_GAMES): the work copy and its builds live in its research/c11
+BUILDS = swrpaths.GAMES
 C11 = os.path.join(BUILDS, 'research', 'c11')
 WT = os.path.join(C11, 'wt')
 UBSAN = '-fsanitize=undefined -fno-sanitize=alignment,vptr -fsanitize-recover=undefined -fno-omit-frame-pointer'

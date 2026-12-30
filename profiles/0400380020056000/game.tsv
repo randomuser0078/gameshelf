@@ -11,6 +11,10 @@ program_id	0400380020056000
 name	Splatoon Raiders
 pad_layout	full
 
+# the pause menu's hint on its Mouse sensitivity and Invert mouse rows (ours, 2026-12-28): with the game's Motion Controls on, up / down
+# aiming is by motion, so the mouse only turns left and right (user-confirmed)
+mouse_hint	Mouse aiming: turn Motion Controls off in the game's options
+
 # ---- Versions ----
 build	v65536	v65536	main=663c2e087a083f05307f229dfc4042d5	subsdk0=07e685d1c23a77a389fd205288ae904c	sdk=41d4de4a3b78214ad20c896960df0e5e
 package	v65536

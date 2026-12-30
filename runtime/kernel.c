@@ -1517,6 +1517,38 @@ static void hle_ctrl_support(CPU* RESTRICT c, u64 entry) {
   }
 }
 
+/* nn::hid::GetJcmsState(out, &handle) and GetJcmsStates(out, count, &handle): an npad shown as Joy-Con 2 reads a connected mouse
+   sensor (svc_hid.c hid_jcms_state); any other is left to the SDK's own code */
+int hid_jcms_state(u32 handle, u8* out, int max);
+static int guest_ok(u64 a, u64 n);
+static GuestFn g_jcms_sdk[2];
+static void hle_jcms(CPU* RESTRICT c, u64 entry, int many) {
+  u64 out = c->x[0], hp = c->x[many ? 2 : 1];
+  u8 st[16 * 32];
+  int max = many ? (i32)c->x[1] : 1;
+  if(max > 16) max = 16;
+  int n = max > 0 && guest_ok(hp, 4) && guest_ok(out, (u64)max * 32) ? hid_jcms_state(gr32(hp), st, max) : -1;
+  if(n < 0) {
+    g_jcms_sdk[many](c, entry);
+    return;
+  }
+  if(many)
+    memcpy(GP(out), st, (size_t)n * 32);
+  else if(n)
+    memcpy(GP(out), st, 32);
+  else
+    memset(GP(out), 0, 32);
+  c->x[0] = many ? (u64)n : 0;
+  c->pc = c->x[30];
+  static int said;
+  if(!said) {
+    said = 1;
+    LOG("hid: the game reads the Joy-Con 2 mouse sensors: shown connected, moved by the mouse or the right stick\n");
+  }
+}
+static void hle_jcms_state(CPU* RESTRICT c, u64 entry) { hle_jcms(c, entry, 0); }
+static void hle_jcms_states(CPU* RESTRICT c, u64 entry) { hle_jcms(c, entry, 1); }
+
 static void hle_ctrl_other(CPU* RESTRICT c, u64 entry) {
   (void)entry;
   c->x[0] = 0;
@@ -2066,6 +2098,18 @@ void hle_install(void) {
         LOG("hle: %s at %llx\n", nm, (unsigned long long)a);
       }
       continue;
+    }
+    {
+      int many = !strcmp(nm, "_ZN2nn3hid13GetJcmsStatesEPNS0_9JcmsStateEiRKNS0_10JcmsHandleE");
+      if((many || !strcmp(nm, "_ZN2nn3hid12GetJcmsStateEPNS0_9JcmsStateERKNS0_10JcmsHandleE")) && a >= g_code_lo && a < g_code_hi && !(a & 3)) {
+        GuestFn* d = &g_disp[(a - g_code_lo) / 4];
+        if(*d && *d != hle_jcms_state && *d != hle_jcms_states) {
+          g_jcms_sdk[many] = *d;
+          *d = many ? hle_jcms_states : hle_jcms_state;
+          LOG("hle: %s at %llx\n", nm, (unsigned long long)a);
+        }
+        continue;
+      }
     }
     if(!strncmp(nm, "_ZN2nn3hid", 10) && !strstr(nm, "ShowController") && !strstr(nm, "detail") && !strstr(nm, "server") &&
        !strstr(nm, "C1E") && !strstr(nm, "C2E") && !strstr(nm, "D0E") && !strstr(nm, "D1E") && !strstr(nm, "D2E") &&

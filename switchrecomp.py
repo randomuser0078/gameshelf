@@ -33,7 +33,7 @@ import gamepaths   # b45: the built game's folders in either layout (tools/gamep
 
 RT = os.path.join(HERE, 'runtime')
 RUNTIME_SRC = ['plat', 'mem', 'kernel', 'ipc', 'svc_core', 'audio', 'audio_effects', 'audio_reverb', 'svc_hid', 'svc_fs', 'svc_vi', 'nvdrv', 'svc_ns2', 'sm86', 'gpu', 'gpu_engines',
-               'gpu_3d', 'loader', 'main', 'nup', 'nsp', 'dlc', 'nvn_hook', 'nvn_glue', 'profile', 'patches', 'mouse_cam', 'report', 'overlay', 'bt_pair']
+               'gpu_3d', 'loader', 'main', 'nup', 'nsp', 'dlc', 'nvn_hook', 'nvn_glue', 'profile', 'patches', 'mouse_cam', 'report', 'overlay', 'bt_pair', 'cheats']
 # 2: the exclusive monitor (cpu.h RtAPI.excl_mon, CPU.excl_seq). keep it equal to SWR_CODE_ABI in runtime/main.c
 ABI = 3     # 3: the game patch table (gamepatch.py; RtAPI.patch_on/patch_hook, SwrModule.patch_*)
 # portable compilers next to us: tcc\, the GCC package (gcc\), w64devkit
@@ -816,7 +816,8 @@ def main():
         say('Previous execution hints: %d' % len(hints))
     prog = codegen.Program(mods, hints)
     # the title's code patches (profiles/<title id>/patches.tsv, gamepatch.py), lifted into the generated C
-    prog.patches = gamepatch.load(os.path.join(HERE, 'profiles', '%016X' % info['title_id'], 'patches.tsv'), mods, say)
+    # patches-cheats.tsv: the cheats' sites (runtime/cheats.c), kept out of the title's own table
+    prog.patches = gamepatch.load([os.path.join(HERE, 'profiles', '%016X' % info['title_id'], n) for n in ('patches.tsv', 'patches-cheats.tsv')], mods, say)
     if a.interp_only:
         prog.funcs = {}; prog.extra_entries = set()
     else:

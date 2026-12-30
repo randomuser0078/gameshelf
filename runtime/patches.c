@@ -309,6 +309,13 @@ static void hook_sound_queue_selftest(CPU* c, u64 pc){
         (plat_ns() - t0) / 1e3, same ? "kept" : "CHANGED");
 }
 
+/* ------------------------------------------------------------------ cheat (runtime/cheats.c)
+   The one hook of every cheat `tap` site: the site's own instruction has run, the action for this address is in cheats.tsv. */
+static void hook_cheat(CPU* c, u64 pc){
+  extern void cheats_site(CPU* c, u64 pc);
+  cheats_site(c, pc);
+}
+
 /* ------------------------------------------------------------------ table */
 static const struct { const char* name; HookFn fn; } HOOKS[] = {
   { "frame_step", hook_frame_step },
@@ -320,6 +327,7 @@ static const struct { const char* name; HookFn fn; } HOOKS[] = {
   { "sound_queue_lock", hook_sound_queue_lock },
   { "sound_queue_unlock", hook_sound_queue_unlock },
   { "sound_queue_selftest", hook_sound_queue_selftest },
+  { "cheat", hook_cheat },
 };
 
 static void rt_patch_hook(CPU* c, u32 id, u64 pc){

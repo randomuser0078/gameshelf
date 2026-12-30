@@ -8,7 +8,7 @@
     SWR_ROOT       the one folder that holds everything (b45: Games/, Shelf/, System/)   default: ~/Games/Game Shelf. It is in use
                    when it holds a file 'layout' saying 2 (new installs, or after tools/move_install.py); then the games are in
                    <root>/Games unless SWR_GAMES names another folder, the shelf's list in <root>/Shelf, the rest in <root>/System
-    SWR_NXNATIVE   nxnative's checkout, for its game profiles (optional)       default: ~/Projects/ext-ref/nxnative
+    SWR_NXNATIVE   nxnative's checkout, for its game profiles (optional)       default: ext-ref/nxnative beside this repository
     SWR_DOTNET     the .NET that runs the shader translator                     default: ~/.local/share/dotnet-sdk/dotnet
 
 An environment variable of the same name wins over the file. Missing keys give the paths used before this file existed,
@@ -43,7 +43,7 @@ _DEFAULTS = {
     'SWR_REPO': os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     'SWR_ROOT': '~/Games/Game Shelf',
     'SWR_GAMES': '~/Games/Game Shelf',
-    'SWR_NXNATIVE': '~/Projects/ext-ref/nxnative',
+    'SWR_NXNATIVE': os.path.join(os.path.dirname(_HERE_REPO), 'ext-ref', 'nxnative'),
     'SWR_DOTNET': '~/.local/share/dotnet-sdk/dotnet',
 }
 

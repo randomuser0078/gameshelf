@@ -171,6 +171,56 @@ QString Controls::joyconPairAddresses(const QString &sysRoot) {
     return left.size() == 1 && right.size() == 1 ? left.first() + "," + right.first() : QString();
 }
 
+QVariantMap Controls::batteryOf(const QString &sysRoot, const QString &addresses) {
+    static const QRegularExpression mac("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$");
+    const auto values = [](const QString &file) {
+        QHash<QString, QString> v;
+        QFile f(file);
+        if (f.open(QIODevice::ReadOnly))
+            for (const QString &line : QString::fromUtf8(f.readAll()).split('\n')) {
+                const int eq = line.indexOf('=');
+                if (eq > 0)
+                    v.insert(line.left(eq), line.mid(eq + 1).trimmed());
+            }
+        return v;
+    };
+    QVariantMap best;
+    const QDir dir(sysRoot + "/class/power_supply");
+    const QStringList supplies = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System);
+    for (const QString &one : addresses.split(',', Qt::SkipEmptyParts)) {
+        const QString want = one.trimmed().toUpper().replace('-', ':');
+        if (!mac.match(want).hasMatch())
+            continue;
+        for (const QString &name : supplies) {
+            const QString uniq = values(dir.filePath(name) + "/device/uevent").value("HID_UNIQ").toUpper().replace('-', ':');
+            if (uniq != want && !name.toUpper().replace('-', ':').replace('_', ':').contains(want))
+                continue;
+            const QHash<QString, QString> v = values(dir.filePath(name) + "/uevent");
+            if (v.value("POWER_SUPPLY_PRESENT") == "0")
+                continue;
+            bool exact = false, stepLow = false;
+            int pct = v.value("POWER_SUPPLY_CAPACITY").toInt(&exact);
+            if (!exact) {
+                const QString level = v.value("POWER_SUPPLY_CAPACITY_LEVEL");
+                pct = level == "Full" ? 100 : level == "High" ? 75 : level == "Normal" ? 50 : level == "Low" ? 25 : level == "Critical" ? 5 : -1;
+                stepLow = level == "Low" || level == "Critical";
+            }
+            if (pct < 0)
+                continue;   // (Unknown: the driver has not heard from the controller yet)
+            pct = qMin(pct, 100);
+            const QString status = v.value("POWER_SUPPLY_STATUS");
+            const bool charging = status == "Charging" || status == "Full";
+            const bool low = !charging && (exact ? pct <= 15 : stepLow);
+            if (best.isEmpty() || pct < best.value("percent").toInt())
+                best = {{"percent", pct}, {"charging", charging}, {"low", low}, {"coarse", !exact}};
+            else if (pct == best.value("percent").toInt() && low)
+                best["low"] = true;
+            break;
+        }
+    }
+    return best;
+}
+
 void Controls::setJoyconsCombined(bool on) {
     if (on == m_joyconsCombined)
         return;
@@ -217,6 +267,22 @@ void Controls::setSeatIds(const QString &ids) {
     emit seatIdsChanged();
 }
 
+bool Controls::swapSeats(int a, int b) {
+    if (a < 0 || a > 3 || b < 0 || b > 3 || a == b)
+        return false;
+    int inst[4];
+    for (int s = 0; s < 4; s++)
+        inst[s] = m_seatInst[s];
+    std::swap(inst[a], inst[b]);
+    if (inst[0] < 0 && (inst[1] >= 0 || inst[2] >= 0 || inst[3] >= 0))
+        return false;
+    std::swap(m_seatInst[a], m_seatInst[b]);
+    std::swap(m_seatIds[a], m_seatIds[b]);
+    updateSeats();
+    emit seatIdsChanged();
+    return true;
+}
+
 void Controls::watchSeats(bool on) {
     m_watchSeats = on;
     if (on)
@@ -226,7 +292,7 @@ void Controls::watchSeats(bool on) {
 
 void Controls::updateSeats() {
     // who is here now, in SDL's order (the order the runtime opens them in)
-    struct Pad { int inst; QString id, name, kind, battery, address; bool motion = false; };
+    struct Pad { int inst; QString id, name, kind, battery, address; bool motion = false, charging = false, low = false; int percent = -1, level = -1; };
     QVector<Pad> here;
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
         if (!SDL_IsGameController(i))
@@ -269,7 +335,39 @@ void Controls::updateSeats() {
         case SDL_JOYSTICK_POWER_WIRED: p.battery = "wired"; break;
         default: break;
         }
+        // the battery: the kernel's percentage for a Bluetooth controller; without one, SDL's four steps fill the icon (no number)
+        QVariantMap b = p.address.isEmpty() ? QVariantMap() : batteryOf("/sys", p.address);
+        static const QByteArray testBattery = qgetenv("GAMESHELF_TEST_BATTERY");   // tests: "25,low" / "80" / "40,charging" for every controller
+        if (!testBattery.isEmpty())
+            b = {{"percent", testBattery.split(',').first().toInt()}, {"low", testBattery.contains("low")}, {"charging", testBattery.contains("charging")}};
+        if (!b.isEmpty()) {
+            p.percent = p.level = b.value("percent").toInt();
+            p.charging = b.value("charging").toBool();
+            p.low = b.value("low").toBool();
+        } else if (p.battery != "wired" && !p.battery.isEmpty()) {
+            p.level = p.battery == "full" ? 100 : p.battery == "medium" ? 60 : p.battery == "low" ? 20 : 5;
+            p.low = p.battery == "low" || p.battery == "empty";
+        }
         here << p;
+    }
+    // tests (pictures of the controller bar with nobody's controller): GAMESHELF_TEST_SEATS="kind:percent[:low][:charging],..."
+    // stands in when no controller is here, e.g. "joycon-pair:75,pro:25:low,xbox:-1"
+    static const QByteArray testSeats = qgetenv("GAMESHELF_TEST_SEATS");
+    if (here.isEmpty() && !testSeats.isEmpty()) {
+        int n = 0;
+        for (const QByteArray &one : testSeats.split(',')) {
+            const QList<QByteArray> f = one.split(':');
+            Pad p;
+            p.inst = 1000 + n;
+            p.id = QString("test-%1").arg(n++);
+            p.kind = QString::fromUtf8(f.value(0));
+            p.name = p.kind == "joycon-pair" ? "Joy-Con (L/R)" : p.kind == "pro" ? "Pro Controller" : "Controller";
+            p.percent = p.level = f.value(1, "-1").toInt();
+            p.low = f.contains("low");
+            p.charging = f.contains("charging");
+            p.battery = p.percent < 0 ? "wired" : "full";
+            here << p;
+        }
     }
     // seats whose controller is gone are free again
     for (int s = 0; s < 4; s++) {
@@ -354,9 +452,21 @@ void Controls::updateSeats() {
         for (const Pad &p : here)
             if (p.inst == m_seatInst[s])
                 m = {{"empty", false}, {"name", p.name}, {"kind", p.kind}, {"battery", p.battery}, {"id", p.id}, {"motion", p.motion},
-                     {"address", p.address}};
+                     {"address", p.address}, {"percent", p.percent}, {"level", p.level}, {"charging", p.charging}, {"batteryLow", p.low}};
         seats << m;
     }
+    // a battery that got low is said once (Main.qml's note), and again only after it was charged
+    for (int s = 0; s < 4; s++)
+        for (const Pad &p : here) {
+            if (p.inst != m_seatInst[s] || p.id.isEmpty())
+                continue;
+            if (p.low && !m_lowSaid.contains(p.id)) {
+                m_lowSaid << p.id;
+                emit batteryLow(s + 1, p.name, p.percent);
+            } else if (!p.low && p.level >= 0) {
+                m_lowSaid.removeAll(p.id);
+            }
+        }
     if (seats != m_seats) {
         m_seats = seats;
         emit seatsChanged();

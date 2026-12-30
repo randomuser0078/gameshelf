@@ -21,7 +21,7 @@ ApplicationWindow {
     Material.accent: Theme.c("#dc1f26")
 
     property int hoverIndex: -1
-    // Interface sounds (Options -> Sounds). Not while a game is running: the shelf is behind it.
+    // Interface sounds (Options -> Sound and picture). Not while a game is running: the shelf is behind it.
     function sound(name) {
         const level = backend.options.sounds
         if (level !== "off" && !backend.playing)
@@ -40,6 +40,7 @@ ApplicationWindow {
     property bool optionsVisible: false
     property bool controlsVisible: false
     property bool pairVisible: false   // Add controller (PairPanel)
+    property bool playersVisible: false   // Players (PlayersPanel, 2026-12-28)
     property bool tuneVisible: false   // Controller tuning (TuningPanel, b24), over Controls when opened from there
     property bool langVisible: false   // Game language (LanguagePanel, b31): from Options, or a case (langGame)
     property int langGame: -1
@@ -100,7 +101,7 @@ ApplicationWindow {
         }
     }
     Timer { id: folderNoteClear; interval: 9000; onTriggered: if (!win.folderNoteFailed) win.folderNote = "" }
-    readonly property bool panelOpen: helpVisible || optionsVisible || controlsVisible || pairVisible || tuneVisible || langVisible || setupVisible || installVisible || exitVisible || savesIndex >= 0 || artIndex >= 0
+    readonly property bool panelOpen: helpVisible || optionsVisible || controlsVisible || pairVisible || playersVisible || tuneVisible || langVisible || setupVisible || installVisible || exitVisible || savesIndex >= 0 || artIndex >= 0
     // something missing that the system's package manager can install, and a way to ask for the password (setup_check)
     readonly property bool canInstall: !!(backend.setup.installer && backend.setup.installer.pkexec)
                                        && (backend.setup.checks || []).some(c => c.state !== "ok" && (c.packages || []).length > 0)
@@ -197,6 +198,7 @@ ApplicationWindow {
         else if (langVisible) langVisible = false
         else if (controlsVisible) controlsPanel.requestClose()
         else if (pairVisible) pairVisible = false
+        else if (playersVisible) playersVisible = false
         else if (installVisible) installVisible = false
         else if (setupVisible) setupVisible = false
         else if (artIndex >= 0) artIndex = -1
@@ -217,9 +219,11 @@ ApplicationWindow {
     function openSaves() { if (!backend.busy && !optionsVisible && selectedIndex >= 0 && selectedIndex < count) savesIndex = selectedIndex }
     function openPictures() { if (!backend.busy && !optionsVisible && selectedIndex >= 0 && selectedIndex < count) artIndex = selectedIndex }
     // C: in an open case, that game's own controls (b8); else the shelf's
-    function openControls(forCase) {
+    // kind (2026-12-28): "keys" / "pad" opens that page; left out, the one a connected controller or its absence suggests
+    function openControls(forCase, kind) {
         if (backend.busy || exitVisible) return
         if (controlsVisible) { controlsPanel.requestClose(); return }
+        controlsPanel.tab = kind === "pad" || (kind !== "keys" && (controls.seats || []).some(x => !x.empty)) ? 1 : 0
         controlsGame = forCase && selectedIndex >= 0 && selectedIndex < count ? selectedIndex : -1
         optionsVisible = false
         controlsVisible = true
@@ -231,7 +235,7 @@ ApplicationWindow {
     // one that way, A / Enter presses it. On the bare shelf left / right walk the cases as before. A click area can opt out
     // (padIgnore: true) or ask to be where the ring starts (padDefault: true; a primary button also counts).
     readonly property Item navScope: exitVisible ? exitDialog : installVisible ? installDialog : setupVisible ? setupPanel : langVisible ? langPanel : tuneVisible ? tunePanel : controlsVisible ? controlsPanel
-        : pairVisible ? pairPanel : artIndex >= 0 ? artPanel : savesIndex >= 0 ? savesPanel : optionsVisible ? optionsPanel : helpVisible ? helpPanel
+        : pairVisible ? pairPanel : playersVisible ? playersPanel : artIndex >= 0 ? artPanel : savesIndex >= 0 ? savesPanel : optionsVisible ? optionsPanel : helpVisible ? helpPanel
         : selectedIndex === count ? adderCase : selectedIndex >= 0 ? cases.itemAt(selectedIndex) : welcomeKeys ? welcome : null
     property Item navItem: null
     property bool navShown: false     // the ring is on screen (hidden again when the mouse moves)
@@ -809,12 +813,42 @@ ApplicationWindow {
         anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 22
         visible: !win.panelOpen && !win.welcoming && win.selectedIndex < 0
         onAddClicked: if (!backend.busy) win.pairVisible = true
+        onPlayersClicked: if (!backend.busy) win.playersVisible = true
         onTuneClicked: (seat) => { if (backend.busy) return; win.tuneGame = -1; win.tuneVisible = true; tunePanel.seat = seat }
-        onBindsClicked: (seat) => win.openControls(false)
+        onBindsClicked: (seat) => win.openControls(false, "pad")
     }
     Connections {   // a controller took a new seat: the shelf keeps it, and every game gets it at launch (players=)
         target: controls
         function onSeatIdsChanged() { if (controls.seatIds !== (backend.options.players || "")) backend.setPlayers(controls.seatIds) }
+        // a controller's battery got low: a note that goes away by itself (once per controller, until it was charged)
+        function onBatteryLow(player, name, percent) {
+            batteryNote.text = percent >= 0 ? qsTr("Player %1: %2 battery is low (%3%)").arg(player).arg(name).arg(percent)
+                                            : qsTr("Player %1: %2 battery is low").arg(player).arg(name)
+            batteryNote.shown = true
+            batteryNoteTimer.restart()
+        }
+    }
+    Rectangle {
+        id: batteryNote
+        property string text: ""
+        property bool shown: false
+        z: 400
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 96
+        width: batteryNoteRow.implicitWidth + 44; height: 46; radius: 23
+        color: Theme.c("#141416"); border.color: Theme.c("#2a2a2e"); border.width: 1
+        opacity: shown ? 0.97 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        Row {
+            id: batteryNoteRow
+            anchors.centerIn: parent
+            spacing: 10
+            BatteryIcon { level: 12; low: true; anchors.verticalCenter: parent.verticalCenter }
+            Text { text: batteryNote.text; color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16
+                   anchors.verticalCenter: parent.verticalCenter }
+        }
+        Timer { id: batteryNoteTimer; interval: 6000; onTriggered: batteryNote.shown = false }
     }
     Connections {   // the pause menu's Players page moved one (adopted at the game's exit)
         target: backend
@@ -826,6 +860,14 @@ ApplicationWindow {
         anchors.fill: parent
         visible: win.pairVisible
         onClosed: win.pairVisible = false
+    }
+    PlayersPanel {
+        id: playersPanel
+        z: 293
+        anchors.fill: parent
+        visible: win.playersVisible
+        onClosed: win.playersVisible = false
+        onOpenPairing: { win.playersVisible = false; win.pairVisible = true }
     }
     ArtPanel {
         id: artPanel
@@ -851,8 +893,9 @@ ApplicationWindow {
         anchors.fill: parent
         visible: win.optionsVisible
         onClosed: win.optionsVisible = false
-        onOpenControls: win.openControls(false)
+        onOpenControls: (kind) => win.openControls(false, kind)
         onOpenPairing: { win.optionsVisible = false; win.pairVisible = true }
+        onOpenPlayers: { win.optionsVisible = false; win.playersVisible = true }
         onOpenTuning: { win.optionsVisible = false; win.tuneGame = -1; win.tuneVisible = true }
         onOpenLanguage: { win.optionsVisible = false; win.langGame = -1; win.langVisible = true }
         folderNote: win.folderNote
@@ -867,6 +910,7 @@ ApplicationWindow {
         anchors.fill: parent
         visible: win.controlsVisible
         gameIndex: win.controlsGame
+        navTarget: win.navShown ? win.navItem : null
         onDone: win.controlsVisible = false
         onOpenTuning: { win.tuneGame = win.controlsGame; win.tuneVisible = true }
     }

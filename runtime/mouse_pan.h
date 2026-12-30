@@ -20,11 +20,65 @@
 typedef struct {
   double x, y;
   unsigned long long tick;
+  double ox, oy, ex, ey, idle; /* even mode: the turn still owed (stick-seconds, y up), what the last read showed, seconds without movement */
 } MousePan; /* deflection, stick units, y up; the last tick's time */
 
 static void mouse_pan_reset(MousePan* p, unsigned long long now) {
   p->x = p->y = 0;
+  p->ox = p->oy = p->ex = p->ey = p->idle = 0;
   p->tick = now;
+}
+
+/* mouse_stick=even (2026-12-28). Panning above turns the camera by a different amount for the same hand movement: a slow movement is
+   lifted to MPAN_LEAST however small it is, a fast one is cut at the stick's edge (measured: 1000 counts turn 2.0 stick-seconds at
+   100 counts/s and 0.15 at 10000, and the sensitivity changes nothing for the fast ones). Here the movement is kept as a turn that is
+   owed (MEVEN_PER_COUNT stick-seconds a raw count at sensitivity 1) and paid by the stick: what a read shows is charged for the time until
+   the next read. The stick shows owed / MEVEN_SMOOTH, at most 1, at least MPAN_LEAST (past the dead zone), and never more than what is
+   owed over one read's time: a remainder smaller than that waits for more movement and is dropped after 0.1 s of none. The camera cannot
+   turn faster than the game turns it at full stick, so at most MEVEN_BACKLOG seconds of full stick are owed: beyond that a fast
+   movement is still cut, and the camera stops that long after the hand does. */
+#define MEVEN_PER_COUNT 0.0006 /* (raw counts; user-set in Splatoon Raiders, the game's own camera sensitivity at its highest) */
+#define MEVEN_SMOOTH 0.04
+#define MEVEN_BACKLOG 0.15
+static void mouse_even_read(MousePan* p, int dx, int dy, double sens, unsigned long long now, int* rx, int* ry) {
+  double dt = now > p->tick ? (now - p->tick) / 1e9 : 0;
+  p->tick = now;
+  if(dt > 2) {
+    p->ox = p->oy = p->ex = p->ey = 0;
+    dt = 0;
+  }
+  double owed = sqrt(p->ox * p->ox + p->oy * p->oy), paid = sqrt(p->ex * p->ex + p->ey * p->ey) * dt;
+  if(paid >= owed)
+    p->ox = p->oy = 0;
+  else if(paid > 0) { /* (what was shown pointed along what was owed) */
+    p->ox -= p->ex * dt;
+    p->oy -= p->ey * dt;
+  }
+  if(dx || dy) {
+    double k = sens * MEVEN_PER_COUNT;
+    p->ox += dx * k;
+    p->oy -= dy * k;
+    p->idle = 0;
+  } else if((p->idle += dt) > 0.1)
+    p->ox = p->oy = 0;
+  owed = sqrt(p->ox * p->ox + p->oy * p->oy);
+  if(owed > MEVEN_BACKLOG) {
+    p->ox *= MEVEN_BACKLOG / owed;
+    p->oy *= MEVEN_BACKLOG / owed;
+    owed = MEVEN_BACKLOG;
+  }
+  double step = dt > 0.001 && dt < 0.05 ? dt : 1 / 60.0, d = owed / MEVEN_SMOOTH;
+  if(d > 1) d = 1;
+  if(d < MPAN_LEAST) d = MPAN_LEAST;
+  if(d * step > owed) d = owed / step; /* never more than is owed */
+  if(d < MPAN_LEAST || owed <= 0) {
+    p->ex = p->ey = 0; /* too little for one read past the dead zone: it waits */
+  } else {
+    p->ex = p->ox / owed * d;
+    p->ey = p->oy / owed * d;
+  }
+  *rx = (int)lround(p->ex * 32767.0);
+  *ry = (int)lround(p->ey * 32767.0);
 }
 
 static double mouse_pan_rate(const char* name, double fallback) {

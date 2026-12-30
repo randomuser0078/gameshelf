@@ -6,6 +6,7 @@
    (title_id, tex_flush_upload, mem_map_limit, app_pool, ...) keep their names and meaning, so its profiles can be taken over
    line by line; keys this runtime does not read are kept and ignored. One key of ours:
      env NAME VALUE    a runtime switch's default for this title (setenv without overwrite: the user's environment wins)
+     mouse_hint TEXT   the pause menu shows TEXT under its Mouse sensitivity and Invert mouse rows (overlay.c)
    A missing file is no error: every key then has the runtime's general default. */
 #include "rt.h"
 #include <ctype.h>

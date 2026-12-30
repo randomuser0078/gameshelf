@@ -10,8 +10,9 @@
 // Controller: button_layout (switch | xbox) gives every physical button an action; button_map overrides single buttons
 // as physical:action pairs. Binding an action to a button SWAPS it with that button's old action, so every action
 // stays on exactly one button.
-// Keyboard: key_map is the whole table as key:action pairs (X11 key names); empty = the runtime's defaults. Binding an
-// action to a key makes it that action's only key and takes the key away from any other action.
+// Keyboard: key_map is the whole table as key:action pairs (X11 key names); empty = the runtime's defaults. An action can
+// have several keys (up to keyMaxPerAction); a key does one action. Binding an action to a key ADDS the key to it and takes
+// the key away from any other action; binding a key the action already has takes it off.
 namespace Bindings {
 
 // Physical controller buttons, runtime names: east south north west = face buttons by position
@@ -34,7 +35,10 @@ QMap<QString, QStringList> padExtraTable(const QString &buttonMap);
 QString keyDefault();   // runtime/key_map.h KEY_MAP_DEFAULT
 // action -> its keys, in key_map order
 QMap<QString, QStringList> keyTable(const QString &keyMap);
-// the key_map after binding `action` to `key` alone (the key leaves every other action)
+// the most keys one action can have (what a row of the panel shows); the runtime's bind_edit.h BE_KEYS_MAX
+int keyMaxPerAction();
+// the key_map after `key` is added to `action` (the key leaves every other action); a key the action already had is taken
+// off instead. Unchanged when the action is full (keyMaxPerAction) or the key can't be bound
 QString keyBind(const QString &keyMap, const QString &action, const QString &key);
 // the key_map with `action` bound to no key (other actions keep theirs)
 QString keyClear(const QString &keyMap, const QString &action);

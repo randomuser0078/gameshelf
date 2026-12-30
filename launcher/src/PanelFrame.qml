@@ -16,6 +16,9 @@ Item {
     default property alias content: body.data
     property alias footer: footerRow.data
     readonly property real bodyWidth: body.width
+    // (2026-12-28) for a panel that keeps something in view beside a scrolling list: the scroll offset and the height that shows
+    readonly property real scrollY: flick.contentY
+    readonly property real viewHeight: flick.height
     property var tabs: []
     property int tab: 0
     property real bodyHeight: 0

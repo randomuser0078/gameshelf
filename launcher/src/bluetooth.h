@@ -50,10 +50,20 @@ public:
     Q_INVOKABLE bool disconnectAddress(const QString &address);
 
     static bool looksLikeController(const QString &name, const QString &icon);
-    static QString kindOf(const QString &name);
+    // the kind to draw (Controls' kinds): by the name, else by the maker and model BlueZ knows once paired (Modalias
+    // "usb:v045Ep0B13d011B": Microsoft = an Xbox layout, Sony = PlayStation, Nintendo by model), else a plain gamepad
+    static QString kindOf(const QString &name, const QString &modalias = QString());
     // a connected controller whose HID device (its address in HID_UNIQ, under sysRoot) has no driver: Linux has the link but nothing
     // reads the buttons, so no app sees it (12-10: xpadneo's rule took the Backbone off hid-generic while xpadneo was not loaded)
     static bool withoutDriver(const QString &sysRoot, const QString &address);
+    // a connected controller whose HID device was made before its identity was read (HID_ID with vendor and product 0): right
+    // after a first pairing Linux gives it the generic driver, so buttons map wrongly; a reconnect gives it its own driver
+    // (2026-12-29: OhSnap MCON, every first connection after a pairing). False while a record with an identity exists
+    static bool unidentified(const QString &sysRoot, const QString &address);
+    // two addresses of one controller: some (OhSnap MCON) pair under an address one higher or lower in ONE byte than the address
+    // they used before, so a second pairing leaves the old entry behind as a dead duplicate. Not the last byte: two controllers
+    // made one after the other differ there
+    static bool twinAddress(const QString &a, const QString &b);
 
 signals:
     void changed();
@@ -65,6 +75,8 @@ private:
     void connectAfterPair(const QString &path, const QString &name, bool fresh);   // fresh: just paired (never forgotten by itself)
     bool seenNow(const QString &path) const;   // the search sees it at this moment (RSSI): it is on and in pairing mode
     void repairLost(const QString &path, const QString &name);   // the connect failed or dropped: pair again when it is there
+    void reidentify(const QString &path, const QString &name);   // just paired and unidentified: disconnect and connect once
+    bool forgetTwin(const QString &path, const QString &name);   // just paired: the same controller's entry under its old address goes
     void searchBegin();
     void searchEnd();
 
@@ -79,6 +91,8 @@ private:
     // repair: the address forgotten to be paired again, its name, until when the search waits for it, and the last address
     // paired again by itself with when (once per two minutes each: a fresh pairing that fails again does not go round in circles)
     QString m_repairAddr, m_repairName, m_autoAddr;
+    QString m_identPath;        // the controller reconnected once for its identity (reidentify): not a second time
+    bool m_twinGone = false;    // the pairing in progress removed an older entry of the same controller: said with "connected"
     qint64 m_repairUntil = 0, m_autoAt = 0;
     QTimer m_refresh;
 };

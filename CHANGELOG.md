@@ -4,6 +4,66 @@ What changed for players in each version. The version is shown in Game Shelf's H
 and in Copy diagnostics: please name it in a bug report. (CHANGELOG.txt is the developer log of the SwitchRecomp base
 this project grew from.)
 
+## 0.1.20 (2026-12-29)
+
+- Cheats are now part of Game Shelf: an optional Cheats page in the pause menu for Ocarina of Time, Pokémon Legends: Z-A,
+  Mario Kart World and Mario Tennis Fever. Off until `cheats=1` is put in a game's settings file; the save from before
+  the first cheat is kept as the No-cheats snapshot. What each game has and how to switch it on: docs/CHEATS.md.
+- The first public release since 0.1.15: it brings everything listed under 0.1.16 to 0.1.19 below.
+- Full check of runtime 56f59b42 (2026-12-29): NVIDIA 7 of 8 pass, Pokémon Legends: Z-A a GPU-time warning (3.38 ms
+  against 1.67, 60 FPS, cause open); AMD 8 of 8.
+
+## 0.1.19 (2026-12-29)
+
+- Switch Sports Resort: Skateboarding no longer asks to reconnect Switch 2 Joy-Cons. It is played by sliding a Joy-Con 2
+  like a mouse: here the right stick (pull it back to push) or the captured PC mouse slides it, holding R lifts it (jump),
+  tilting the controller steers and ZR brakes.
+- Pause menu: Restart game, above Quit game, closes the game and starts it again.
+
+## 0.1.18 (2026-12-29)
+
+- Switch Sports Resort: Power Cruising no longer freezes the game on NVIDIA, and its water is no longer black on AMD.
+- Joy-Con motion no longer stops after a few minutes of play.
+- A Bluetooth controller's battery level is shown on the home screen, in Add controller, in Players and in the pause menu,
+  with a short note when it runs low.
+- Full check of runtime ca025cc0 (2026-12-29): NVIDIA 7 of 8 pass, Z-A a GPU-time warning (3.37 ms against 1.67, cause
+  open, 60 FPS); AMD 8 of 8.
+
+## 0.1.17 (2026-12-28)
+
+- After a graphics driver update (or on a game's first plays), games are smooth sooner: the graphics programs a game is
+  known to need are now prepared before its few very large ones, and with four background threads instead of two until
+  the game's saved set is complete again. Switch Sports Resort on NVIDIA, from nothing saved: full speed after about
+  40 seconds, where before it stayed at 35 to 55 FPS with long pauses for minutes.
+- Full check of runtime 15937f61 (2026-12-29): NVIDIA 8 of 8 (Z-A's GPU-time warning is the old baseline against the
+  new driver), AMD 8 of 8 (Tennis: a memory warning, 1555 MB against a 1250 MB baseline; its warm-up ran exactly as
+  before).
+
+## 0.1.16 (2026-12-28)
+
+- Controls, keyboard: an action can have several keys (up to four). Choosing a new key for an action adds it to the keys
+  the action already has; choosing one of its own keys takes that key off. This works in Game Shelf's Controls and in
+  the pause menu's Controls page. A key still does one action.
+- Pause menu, Controls: Apply, Cancel changes, Reset and Back now stay in view under the list, and a change waits for
+  Apply (as in Game Shelf) instead of taking effect at once. Reset puts back the open tab only (keyboard or
+  controller). Leaving the page or closing the menu with changes not applied asks "Would you like to apply these
+  settings?" (Yes / No; Esc goes back to the page).
+
+- Mouse: the mouse is read as raw movement (the desktop's pointer acceleration no longer changes the camera), and it
+  turns the camera evenly: a slow and a fast swipe of the same length turn the same amount. Pause menu rows Mouse
+  sensitivity and Invert mouse, saved per game. `mouse_input=pointer` in a game's settings file goes back to the old
+  reading; Linux only for now.
+- Pause menu: reorganised into Input settings (Keyboard and mouse, Controller, Players), Sound and picture (display
+  mode, frame-rate limit, vsync and the performance overlay moved here) and Settings. The bindings pages are one list
+  grouped by the controller's parts, with the controller drawn beside it and the chosen action lit.
+- Game Shelf: Options and Controls are laid out and named the same way (Input settings, Sound and picture, Settings;
+  Key bindings and Button bindings), and a Players page sets which controller is which player.
+
+(Runtime 2f3d5a92 was checked on 2026-12-28: all eight games passed on the AMD chip. On the NVIDIA chip, after that
+day's driver update to 620.85 had emptied the driver's cache, seven passed and Pokemon Z-A only warned on graphics
+time (3.1 to 3.6 ms a frame against a 1.6 ms baseline, 60 FPS); the runtime from before these changes measured the
+same 3.3 ms on the new driver. Sports Resort needed three runs to refill its cache before it passed.)
+
 ## 0.1.15 (2026-12-18)
 
 (What changed since 0.1.14. Runtime 96145f8e passed its full check on 2026-12-18: all eight games on the NVIDIA and the AMD chip.)

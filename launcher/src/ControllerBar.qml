@@ -8,6 +8,7 @@ import GameShelfTheme
 Rectangle {
     id: bar
     signal addClicked()
+    signal playersClicked()
     signal tuneClicked(int seat)
     signal bindsClicked(int seat)
     property int menuSeat: -1     // the controller whose menu is open (-1: none)
@@ -56,12 +57,13 @@ Rectangle {
                            color: slot.seat.empty ? Theme.c("#6a6a72") : Theme.c("white")
                            font.family: "Noto Sans"; font.pixelSize: 11; font.weight: Font.Bold }
                 }
-                // a battery running out
-                Rectangle {
-                    visible: slot.seat.battery === "low" || slot.seat.battery === "empty"
-                    x: 61; y: 30; width: 14; height: 7; radius: 2
-                    color: "transparent"; border.color: Theme.c("#ff4d58"); border.width: 1
-                    Rectangle { x: 2; y: 2; width: 3; height: 3; color: Theme.c("#ff4d58") }
+                // its battery (a Bluetooth controller: the kernel's level; red when it is running out)
+                BatteryIcon {
+                    visible: !slot.seat.empty && slot.seat.level >= 0
+                    x: 58; y: 28; width: 20; height: 10
+                    level: slot.seat.level >= 0 ? slot.seat.level : 0
+                    low: !!slot.seat.batteryLow
+                    charging: !!slot.seat.charging
                 }
                 MouseArea { id: slotMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onContainsMouseChanged: {
@@ -118,6 +120,7 @@ Rectangle {
             spacing: 4
             Text { width: parent.width; elide: Text.ElideRight; leftPadding: 10; bottomPadding: 6
                    text: qsTr("Player %1: %2").arg(bar.menuSeat + 1).arg(menu.seat.name || "")
+                         + (menu.seat.percent >= 0 ? qsTr(" · %1%").arg(menu.seat.percent) : "")
                    color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 13 }
             MenuItem {
                 label: qsTr("Disconnect controller")
@@ -142,6 +145,7 @@ Rectangle {
                 label: qsTr("Combine Joy-Cons")
                 onPicked: { bar.menuSeat = -1; backend.setOption("joycons", "pair") }
             }
+            MenuItem { label: qsTr("Players"); onPicked: { bar.menuSeat = -1; bar.playersClicked() } }
             MenuItem { label: qsTr("Controller tuning"); onPicked: { const s = bar.menuSeat; bar.menuSeat = -1; bar.tuneClicked(s) } }
             MenuItem { label: qsTr("Controller binds"); onPicked: { const s = bar.menuSeat; bar.menuSeat = -1; bar.bindsClicked(s) } }
             Text { visible: bar.menuNote !== ""; width: parent.width; wrapMode: Text.WordWrap; leftPadding: 10
@@ -174,8 +178,12 @@ Rectangle {
             anchors.centerIn: parent
             text: parent.seat.empty ? qsTr("Player %1: nobody yet").arg(bar.hovered + 1)
                                     : qsTr("Player %1: %2").arg(bar.hovered + 1).arg(parent.seat.name)
-                  + (parent.seat.battery === "wired" ? qsTr(" (cable)")
-                     : parent.seat.battery === "low" || parent.seat.battery === "empty" ? qsTr(" (battery low)") : "")
+                  + (parent.seat.empty ? ""
+                     : parent.seat.percent >= 0 ? (parent.seat.charging ? qsTr(" (battery %1%, charging)").arg(parent.seat.percent)
+                                                   : parent.seat.batteryLow ? qsTr(" (battery low, %1%)").arg(parent.seat.percent)
+                                                   : qsTr(" (battery %1%)").arg(parent.seat.percent))
+                     : parent.seat.battery === "wired" ? qsTr(" (cable)")
+                     : parent.seat.batteryLow ? qsTr(" (battery low)") : "")
             color: Theme.c("#e4e4e7"); font.family: "Noto Sans"; font.pixelSize: 14
         }
     }

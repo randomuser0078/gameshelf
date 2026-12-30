@@ -1,0 +1,28 @@
+# Mario Kart World (update, main build 9E244438): cheats (runtime/cheats.c has the format).
+# Every line here was run through the engine on hidden runs of save copies (research/cheats/mkw/live/results.md, r06-r08).
+# Item cheats are not here either: holding the item values leaves a dead item in the slot (results.md, question 3).
+build main 9E244438
+
+section Unlocks
+# Characters and vehicles: an edit of the save file, made by prelaunch at the next start while this row is On (tools/cheats_launch.py,
+# the rows in unlock.tsv). Nothing happens in the running game. A row that exists is never rewritten.
+cheat unlock toggle Unlock_all_characters_and_vehicles permanent launch
+# Special Cup: the cup opens when its Progress (IntArray 55a6e00e, row 15) is above 0. Written only while it is 0, so what the
+# game makes of it afterwards (2 announced, 3 seen) is left alone. Both copies of the value. The offsets are positions in the
+# game's sorted tables for this build (the same on two different saves).
+cheat special toggle Special_Cup permanent
+value special i32 main+32f2960>0>138>1a8>3c hold 1 range 0 0
+value special i32 main+32f2960>0>138>1b8>3c hold 1 range 0 0
+# Mirror: the class opens when Int 2f65471c is above 0. Leave to the mode list and come back for the cell to appear.
+cheat mirror toggle Mirror_Mode permanent
+value mirror i32 main+32f2960>0>d8>44 hold 1 range 0 0
+value mirror i32 main+32f2960>0>d8>94 hold 1 range 0 0
+
+section Race
+# Coins: the player's counter, i32 at kart block + 0x22548 (the player is kart 0 of the list; the test is the item slot's class).
+cheat coins toggle Always_20_Coins
+# 12-24: the on-screen number follows only the game's own coin changes: the coin holder (K+0x224f0) has the count at +0x58 and a
+# PENDING change at +0x5c that the game applies (capped at 20) and announces to the HUD. So the pending change is filled while the
+# count is below 20 (first line); the plain hold of the count stays behind it (mkw/coins/plan2.md, run p0).
+value coins i32 main+33d0fd0>78>0>8>120>8>2254c hold 20 range 0 0 when main+33d0fd0>78>0>8>120>8>22548 lt 20 is main+33d0fd0>78>0>8>120>8>28c0 main+31d5618
+value coins i32 main+33d0fd0>78>0>8>120>8>22548 hold 20 range 0 20 is main+33d0fd0>78>0>8>120>8>28c0 main+31d5618

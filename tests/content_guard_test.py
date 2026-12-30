@@ -46,7 +46,8 @@ expect('runtime/cpu_helpers.c', b'#include "cpu.h"\nstatic inline u64 helper(CPU
 expect('tests/cpu_test.c', b'#include "cpu.h"\nvoid F_1000(CPU* c, u64 e);\n', False, 'a test naming one F_ (not generated shape)')
 
 # real files on this PC, when they are here (never printed, only judged)
-B = os.path.expanduser('~/Projects/s2r-builds')
+import swrpaths
+B = swrpaths.GAMES   # the games folder (SWR_GAMES)
 real = [os.path.join(B, 'pokemonlegendsza', 'PokemonLegendsZA_build', 'code_000.c'),
         os.path.join(B, 'pokemonlegendsza', 'PokemonLegendsZA_build', 'module.c')]
 for p in real:

@@ -22,7 +22,7 @@ These games are checked on every release, on an NVIDIA RTX 5080 Laptop GPU and o
 | Game | Tested as | NVIDIA RTX 5080 Laptop | AMD Radeon 890M |
 |---|---|---|---|
 | The Legend of Zelda: Ocarina of Time | Switch 2, .nup | 60 FPS | 60 FPS |
-| Mario Kart World | Switch 2, .nup | 60 FPS | 59 FPS |
+| Mario Kart World | Switch 2, .nup | 60 FPS | 60 FPS |
 | Donkey Kong Bananza | Switch 2, .nup | 60 FPS | 60 FPS |
 | Star Fox | Switch 2, .nup | 60 FPS | 60 FPS |
 | Splatoon Raiders | Switch 2, .nup | 60 FPS | 60 FPS |
@@ -58,7 +58,11 @@ your first play of each game, or you choose your own under **Pictures** in the g
 - **Controllers.** Switch Pro Controller and Joy-Cons (with motion, as a pair or one per player), Xbox, PlayStation and
   most others; up to four players; Bluetooth pairing from Game Shelf and from the pause menu.
 - **An in-game pause menu.** Volume, frame-rate limit, vsync, display mode, controls and rebinding, controller tuning,
-  players, screenshots, an FPS counter and a performance view.
+  players, screenshots, restarting the game, an FPS counter and a performance view.
+- **Cheats, if you want them.** An optional Cheats page in the pause menu for Ocarina of Time, Pokémon Legends: Z-A, Mario
+  Kart World and Mario Tennis Fever: infinite health, magic and rupees, any item from a list, choosing which wild Pokémon
+  appear (shiny if you like), unlocking characters, vehicles and courts, and more. Off until you switch it on; your save
+  from before is kept. See [Cheats](docs/CHEATS.md).
 - **Smooth after the first visit.** Graphics are prepared for your chip when a game is added; the first time you enter a
   new area it can still stutter briefly.
 - **Offline.** Games can only reach your own PC (127.0.0.1); nothing is downloaded while you play. See [Security](SECURITY.md).
@@ -81,6 +85,7 @@ Windows is not available yet; it will follow.
 
 - [Install guide](docs/INSTALL.md)
 - [Compatibility](docs/COMPATIBILITY.md) and [known issues](docs/KNOWN_ISSUES.md)
+- [Cheats](docs/CHEATS.md)
 - [Removing Game Shelf](UNINSTALL.md) and [security notes](SECURITY.md)
 - [How it works](docs/ARCHITECTURE.md)
 - [Developer guide](DEVELOPER_GUIDE.md), [debug switches](docs/DEBUG_SWITCHES.md) and [contributing](CONTRIBUTING.md)

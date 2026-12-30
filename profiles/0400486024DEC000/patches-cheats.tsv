@@ -1,0 +1,6 @@
+# Ocarina: the cheats' sites (runtime/cheats.c). Off unless the ini says cheats=1.
+set cheats NXRT_CHEATS 0
+# the damage of this frame, in the life update every actor with life runs (main+49d8c0): `bic w9, w9, w9, asr #31`
+site cheats main e0f3ccfa 49dcbc 0aa97d29 tap cheat
+# the game data manager's "set Int by hash" (main+163b70; w1 = the new value, w2 = the hash): `add x29, sp, #0x10`
+site cheats main e0f3ccfa 163b80 910043fd tap cheat

@@ -5,8 +5,9 @@ import GameShelfTheme
 // once and applies the next time a game starts. Everything comes from backend.options / backend.setOption.
 PanelFrame {
     id: panel
-    signal openControls()
+    signal openControls(string kind)   // "keys" or "pad": the bindings page to open
     signal openPairing()
+    signal openPlayers()   // 2026-12-28: which controller is which player
     signal openTuning()
     signal openLanguage()   // b31
     signal changeFolder()
@@ -23,10 +24,11 @@ PanelFrame {
     readonly property bool wide: bodyWidth >= 820
     readonly property real colW: wide ? (bodyWidth - 24) / 2 : bodyWidth
 
-    // Tabs (2026-12-10: find an option without scrolling): Display, Graphics, Controls, Sounds, Folders
-    tabs: [qsTr("Display"), qsTr("Graphics"), qsTr("Controls"), qsTr("Sounds"), qsTr("Folders"), qsTr("Storage"), qsTr("Appearance")]
+    // Tabs (2026-12-10: find an option without scrolling). 2026-12-28: named and ordered as the pause menu inside a game is
+    // (Input settings, Sound and picture, Settings), then what only the shelf has (Folders, Storage)
+    tabs: [qsTr("Input settings"), qsTr("Sound and picture"), qsTr("Settings"), qsTr("Folders"), qsTr("Storage")]
     // b18: measured each time the Storage tab opens (in the background; the card keeps its size, the list scrolls)
-    onTabChanged: if (tab === 5) backend.refreshStorage()
+    onTabChanged: if (tab === 4) backend.refreshStorage()
     readonly property var st: backend.storage
     function size(b) { return Qt.locale().formattedDataSize(b || 0, 1, Locale.DataSizeTraditionalFormat) }
     readonly property var partNames: ({ graphics: qsTr("Prepared graphics"), game: qsTr("Game"), saves: qsTr("Saves"), older: qsTr("Older versions"),
@@ -35,18 +37,112 @@ PanelFrame {
                                          logs: Theme.c("#3a3a42"), other: Theme.c("#46464e") })
     readonly property var partOrder: ["graphics", "game", "saves", "older", "pictures", "logs", "other"]
     readonly property real minClean: 100 * 1024 * 1024   // less is not worth a button
-    bodyHeight: Math.max(tabDisplay.implicitHeight, tabGraphics.implicitHeight, tabControls.implicitHeight, tabSounds.implicitHeight,
-                         tabFolders.implicitHeight, tabAppearance.implicitHeight)
+    bodyHeight: Math.max(tabInput.implicitHeight, tabSettings.implicitHeight, tabFolders.implicitHeight, 520)
 
+    // Input settings, as in the pause menu: keyboard and mouse, then the controller
     Column {
-        id: tabDisplay
+        id: tabInput
         visible: panel.tab === 0
         width: parent.width
         spacing: 14
+        PanelHeading {
+            text: qsTr("KEYBOARD AND MOUSE"); topPadding: 0
+            detail: qsTr("Which key does what, for every game. Mouse sensitivity and Invert mouse are set per game, in its pause menu (Esc while playing).")
+        }
+        Row {
+            spacing: 10
+            PanelButton {
+                label: qsTr("Key bindings…")
+                onClicked: panel.openControls("keys")
+            }
+        }
+        PanelHeading {
+            text: qsTr("CONTROLLER")
+            detail: !panel.o.buttons ? qsTr("Button layout not chosen yet: each game keeps the layout in its own settings file.") : ""
+        }
+        Flow {
+            width: parent.width
+            spacing: 24
+            OptionChoice {
+                width: panel.colW
+                label: qsTr("Nintendo layout")
+                detail: qsTr("By position, as on a Switch controller: A is the right button, B the bottom one.")
+                chosen: panel.o.buttons === "switch"
+                onPicked: backend.setOption("buttons", "switch")
+            }
+            OptionChoice {
+                width: panel.colW
+                label: qsTr("Xbox layout")
+                detail: qsTr("By the printed letter: the button marked A is A, at the bottom. For Xbox and PlayStation controllers.")
+                chosen: panel.o.buttons === "xbox"
+                onPicked: backend.setOption("buttons", "xbox")
+            }
+        }
+        Row {
+            spacing: 10
+            PanelButton {
+                label: qsTr("Button bindings…")
+                onClicked: panel.openControls("pad")
+            }
+            PanelButton {
+                label: qsTr("Controller tuning…")
+                onClicked: panel.openTuning()
+            }
+        }
+        // Players, as on the pause menu's Input settings page
+        PanelHeading {
+            text: qsTr("PLAYERS")
+            detail: qsTr("Which controller is Player 1, 2, 3 and 4, for every game.")
+        }
+        Row {
+            spacing: 10
+            PanelButton {
+                label: qsTr("Players…")
+                onClicked: panel.openPlayers()
+            }
+            PanelButton {
+                label: qsTr("Add controller…")
+                onClicked: panel.openPairing()
+            }
+        }
+    }
+    // Sound and picture: the shelf's own sounds, then how games are drawn (display mode, graphics chip, memory use)
+    Column {
+        id: tabAV
+        visible: panel.tab === 1
+        width: parent.width
+        spacing: 14
+        PanelHeading {
+            text: qsTr("GAME SHELF SOUNDS"); topPadding: 0
+            detail: qsTr("A tap when you point at a case, and a sound as a case opens and closes.")
+        }
+        Flow {
+            width: parent.width
+            spacing: 24
+            OptionChoice {
+                width: panel.colW
+                label: qsTr("On")
+                chosen: panel.o.sounds === "on"
+                onPicked: { backend.setOption("sounds", "on"); sounds.play("open", 1.0) }
+            }
+            OptionChoice {
+                width: panel.colW
+                label: qsTr("Quiet")
+                detail: qsTr("The same sounds, softer.")
+                chosen: panel.o.sounds === "quiet"
+                onPicked: { backend.setOption("sounds", "quiet"); sounds.play("open", 0.4) }
+            }
+            OptionChoice {
+                width: panel.colW
+                label: qsTr("Off")
+                chosen: panel.o.sounds === "off"
+                onPicked: backend.setOption("sounds", "off")
+            }
+        }
         Column {
             width: parent.width
             spacing: 10
-            PanelHeading { text: qsTr("DISPLAY MODE"); topPadding: 0; detail: qsTr("A game can have its own, chosen inside its case.") }
+            PanelHeading { text: qsTr("DISPLAY MODE"); detail: qsTr("A game can have its own, chosen inside its case.") }
             OptionChoice {
                 label: qsTr("Automatic"); badge: qsTr("Recommended")
                 detail: qsTr("Docked on a dedicated graphics chip, handheld on an integrated one.")
@@ -66,47 +162,10 @@ PanelFrame {
                 onPicked: backend.setOption("mode", "handheld")
             }
         }
-        // b31: the system language games read
-        PanelHeading { text: qsTr("GAME LANGUAGE"); detail: qsTr("A game can have its own, chosen inside its case.") }
-        PanelButton {
-            readonly property var names: ({"ja": "日本語", "en-US": "English (US)", "en-GB": "English (UK)", "fr": "Français", "fr-CA": "Français (Canada)",
-                "de": "Deutsch", "it": "Italiano", "es": "Español (España)", "es-419": "Español (Latinoamérica)", "nl": "Nederlands",
-                "pt": "Português", "pt-BR": "Português (Brasil)", "ru": "Русский", "ko": "한국어", "zh-Hans": "简体中文", "zh-Hant": "繁體中文"})
-            label: (panel.o.language === "auto" || !panel.o.language
-                    ? qsTr("Your desktop's: %1").arg(names[panel.o.desktopLanguage] || "English (US)")
-                    : names[panel.o.language] || panel.o.language) + "   " + qsTr("Change…")
-            onClicked: panel.openLanguage()
-        }
-        // b30: the shelf's order
-        PanelHeading { text: qsTr("SHELF ORDER") }
-        Flow {
-            width: parent.width
-            spacing: 24
-            OptionChoice {
-                width: panel.colW
-                label: qsTr("Last played first")
-                detail: qsTr("The game you played last stands on the left.")
-                chosen: panel.o.order === "recent"
-                onPicked: backend.setOption("order", "recent")
-            }
-            OptionChoice {
-                width: panel.colW
-                label: qsTr("As added")
-                detail: qsTr("In the order the games were added.")
-                chosen: panel.o.order === "added"
-                onPicked: backend.setOption("order", "added")
-            }
-        }
-    }
-    Column {
-        id: tabGraphics
-        visible: panel.tab === 1
-        width: parent.width
-        spacing: 14
         Column {
             width: parent.width
             spacing: 10
-            PanelHeading { text: qsTr("GRAPHICS CHIP"); topPadding: 0 }
+            PanelHeading { text: qsTr("GRAPHICS CHIP") }
             // the chips Vulkan really has here that can run games (tools/gpus.py), not the driver files installed
             readonly property var chips: panel.o.chips || []
             Text {
@@ -173,91 +232,47 @@ PanelFrame {
             }
         }
     }
+    // Settings: the rest (game language, shelf order, appearance)
     Column {
-        id: tabControls
+        id: tabSettings
         visible: panel.tab === 2
         width: parent.width
         spacing: 14
-        PanelHeading {
-            text: qsTr("CONTROLLER BUTTONS")
-            detail: !panel.o.buttons ? qsTr("Not chosen yet: each game keeps the layout in its own settings file.") : ""
+        // b31: the system language games read
+        PanelHeading { text: qsTr("GAME LANGUAGE"); topPadding: 0; detail: qsTr("A game can have its own, chosen inside its case.") }
+        PanelButton {
+            readonly property var names: ({"ja": "日本語", "en-US": "English (US)", "en-GB": "English (UK)", "fr": "Français", "fr-CA": "Français (Canada)",
+                "de": "Deutsch", "it": "Italiano", "es": "Español (España)", "es-419": "Español (Latinoamérica)", "nl": "Nederlands",
+                "pt": "Português", "pt-BR": "Português (Brasil)", "ru": "Русский", "ko": "한국어", "zh-Hans": "简体中文", "zh-Hant": "繁體中文"})
+            label: (panel.o.language === "auto" || !panel.o.language
+                    ? qsTr("Your desktop's: %1").arg(names[panel.o.desktopLanguage] || "English (US)")
+                    : names[panel.o.language] || panel.o.language) + "   " + qsTr("Change…")
+            onClicked: panel.openLanguage()
         }
+        // b30: the shelf's order
+        PanelHeading { text: qsTr("SHELF ORDER") }
         Flow {
             width: parent.width
             spacing: 24
             OptionChoice {
                 width: panel.colW
-                label: qsTr("Nintendo layout")
-                detail: qsTr("By position, as on a Switch controller: A is the right button, B the bottom one.")
-                chosen: panel.o.buttons === "switch"
-                onPicked: backend.setOption("buttons", "switch")
+                label: qsTr("Last played first")
+                detail: qsTr("The game you played last stands on the left.")
+                chosen: panel.o.order === "recent"
+                onPicked: backend.setOption("order", "recent")
             }
             OptionChoice {
                 width: panel.colW
-                label: qsTr("Xbox layout")
-                detail: qsTr("By the printed letter: the button marked A is A, at the bottom. For Xbox and PlayStation controllers.")
-                chosen: panel.o.buttons === "xbox"
-                onPicked: backend.setOption("buttons", "xbox")
+                label: qsTr("As added")
+                detail: qsTr("In the order the games were added.")
+                chosen: panel.o.order === "added"
+                onPicked: backend.setOption("order", "added")
             }
         }
-        Row {
-            spacing: 10
-            PanelButton {
-                label: qsTr("Change buttons and keys…   C")
-                onClicked: panel.openControls()
-            }
-            PanelButton {
-                label: qsTr("Add controller…")
-                onClicked: panel.openPairing()
-            }
-            PanelButton {
-                label: qsTr("Controller tuning…")
-                onClicked: panel.openTuning()
-            }
-        }
-    }
-    Column {
-        id: tabSounds
-        visible: panel.tab === 3
-        width: parent.width
-        spacing: 14
+        // 2026-12-16: Dark Mode, the black and red look (the default), or Light Mode, white and blue (Theme.qml);
+        // the pause menu inside a game follows from its next start (SWR_APPEARANCE)
         PanelHeading {
-            text: qsTr("SOUNDS")
-            detail: qsTr("A tap when you point at a case, and a sound as a case opens and closes.")
-        }
-        Flow {
-            width: parent.width
-            spacing: 24
-            OptionChoice {
-                width: panel.colW
-                label: qsTr("On")
-                chosen: panel.o.sounds === "on"
-                onPicked: { backend.setOption("sounds", "on"); sounds.play("open", 1.0) }
-            }
-            OptionChoice {
-                width: panel.colW
-                label: qsTr("Quiet")
-                detail: qsTr("The same sounds, softer.")
-                chosen: panel.o.sounds === "quiet"
-                onPicked: { backend.setOption("sounds", "quiet"); sounds.play("open", 0.4) }
-            }
-            OptionChoice {
-                width: panel.colW
-                label: qsTr("Off")
-                chosen: panel.o.sounds === "off"
-                onPicked: backend.setOption("sounds", "off")
-            }
-        }
-    }
-    // 2026-12-16: Dark Mode, the black and red look (the default), or Light Mode, white and blue (Theme.qml);
-    // the pause menu inside a game follows from its next start (SWR_APPEARANCE)
-    Column {
-        id: tabAppearance
-        visible: panel.tab === 6
-        width: parent.width
-        spacing: 14
-        PanelHeading {
-            text: qsTr("APPEARANCE"); topPadding: 0
+            text: qsTr("APPEARANCE")
             detail: qsTr("Game Shelf and the pause menu inside a game. A game that is running changes at its next start.")
         }
         Flow {
@@ -281,7 +296,7 @@ PanelFrame {
     }
     Column {
         id: tabFolders
-        visible: panel.tab === 4
+        visible: panel.tab === 3
         width: parent.width
         spacing: 14
         // b45: everything in one folder (new installs). An install from before keeps its folders apart and shows no button here
@@ -387,7 +402,7 @@ PanelFrame {
 
     Column {
         id: tabStorage
-        visible: panel.tab === 5
+        visible: panel.tab === 4
         width: parent.width
         spacing: 14
         PanelHeading {

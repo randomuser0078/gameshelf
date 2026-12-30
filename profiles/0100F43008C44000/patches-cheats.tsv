@@ -1,0 +1,5 @@
+# Pokemon Legends Z-A: the cheats' sites (runtime/cheats.c). Off unless the ini says cheats=1.
+set cheats NXRT_CHEATS 0
+# the catch judge (main+601b.., build b1f12fd9): after the game's own roll it looks up its switch flag_capture_force_success
+# (`bl main+393b8`) and keeps the answer: `mov w22, w0`. Always Catch sets w22 here, so the switch itself (kept in the SAVE) is never written.
+site cheats main b1f12fd9 601fa0 2a0003f6 tap cheat

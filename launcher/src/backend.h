@@ -188,6 +188,7 @@ public:
     Q_INVOKABLE bool clearKey(const QString &action);
     Q_INVOKABLE bool resetControls(const QString &kind);
     Q_INVOKABLE bool keyReserved(const QString &key) const;
+    Q_INVOKABLE int keyMaxPerAction() const;
     Q_INVOKABLE QString keyLabel(const QString &key) const;
     // The Controls panel's Apply: it works on its own copy (button_map / key_map strings) and saves only on Apply.
     // controlTable: what those strings do, in controlMap's shape (plus buttonMap / keyMap as given); padRebind / keyRebind:

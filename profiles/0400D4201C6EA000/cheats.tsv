@@ -1,0 +1,31 @@
+# Mario Tennis Fever (title 0400D4201C6EA000). Verified 2026-12-23.
+# The unlocks set only the flag bits of real menu items (bits rule) and are PERMANENT: the game writes them into its save.
+build captured/250a510a934129cb 250A510A
+section Player
+cheat fever toggle Infinite_Fever_Shots
+value fever i32 captured/250a510a934129cb+3e4cc44 hold 2 range 0 2
+section Opponent
+cheat nofever toggle Opponent_has_no_Fever_Shots
+value nofever i32 captured/250a510a934129cb+3e4da74 hold 0 range 0 2
+value nofever f32 captured/250a510a934129cb+3e4da70 hold 1800 range 0 1800
+section Unlocks
+cheat unlock menu Unlock_everything permanent
+cheat chars toggle Characters permanent in unlock
+value chars u8 captured/250a510a934129cb+3ec0c8c bits 255
+value chars u8 captured/250a510a934129cb+3ec0c8d bits 255
+value chars u8 captured/250a510a934129cb+3ec0c8e bits 255
+value chars u8 captured/250a510a934129cb+3ec0c8f bits 255
+value chars u8 captured/250a510a934129cb+3ec0c90 bits 252
+cheat rackets toggle Fever_Rackets permanent in unlock
+value rackets u8 captured/250a510a934129cb+3ec0ca4 bits 7
+value rackets u8 captured/250a510a934129cb+3ec0ca5 bits 254
+value rackets u8 captured/250a510a934129cb+3ec0ca6 bits 236
+value rackets u8 captured/250a510a934129cb+3ec0ca7 bits 159
+value rackets u8 captured/250a510a934129cb+3ec0ca8 bits 190
+value rackets u8 captured/250a510a934129cb+3ec0ca9 bits 224
+cheat courts toggle Courts permanent in unlock
+value courts u8 captured/250a510a934129cb+3ec0c9e bits 255
+value courts u8 captured/250a510a934129cb+3ec0c9f bits 252
+cheat levels toggle Computer_levels_(Expert,_Pro,_Ace) permanent in unlock
+value levels u8 captured/250a510a934129cb+3ec0c84 bits 192
+value levels u8 captured/250a510a934129cb+3ec0c85 bits 1

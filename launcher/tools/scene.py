@@ -33,8 +33,9 @@ STAGE_W, STAGE_H = 1920, 1080
 
 # ------------------------------------------------------------- dimensions
 
-KIT = os.environ.get("SCENE_KIT", os.path.expanduser(
-    "~/Projects/gameshelf-art/stylized-kit/Stylized_Interior_Kit.blend"))
+KIT = os.environ.get("SCENE_KIT", os.path.join(   # default: the art folder beside this repository
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "gameshelf-art", "stylized-kit", "Stylized_Interior_Kit.blend"))
 
 # The kit's furniture is shrunk so its open shelf is a snug home for the
 # 17 cm cases (its upper compartment becomes ~21.5 cm tall).

@@ -14,6 +14,109 @@ static KShmem* g_hid_shm;
 PadState g_pad;
 static u64 g_samp;
 static u32 g_style_supported = 0x7F;
+/* Switch 2 SDKs have a Joy-Con 2 form of each Joy-Con style: bits 12, 13 and 14 for JoyDual, JoyLeft and JoyRight (not documented; inferred
+   as in nxnative's hle_hid.c from Welcome Tour's tests). Nintendo Switch Sports Resort's Skateboarding takes only 0x1002 (Handheld and
+   the Joy-Con 2 pair): with only FullKey or JoyDual on offer it asked for its controllers again at every frame (the controller applet,
+   answered at once) and no input reached it. Where a game takes a Joy-Con 2 form and not the plain one, the player's Joy-Cons, and any
+   controller shown as Joy-Cons, count as Joy-Con 2: the npad shows both bits (as nxnative shows a real Joy-Con 2; the game's own
+   style test, main+0x3917a08, takes bit 2 or bit 12) and its mouse sensors read connected (hid_jcms_state). A game that takes the plain
+   form sees what it saw before. style_sup: the game's styles with a Joy-Con 2 form read as its plain one too.
+   SWR_HID_JOY2=0: off */
+static int joy2_on(void) {
+  static int on = -1;
+  if(on < 0) on = !getenv("SWR_HID_JOY2") || atoi(getenv("SWR_HID_JOY2"));
+  return on;
+}
+static u32 style_sup(void) { return joy2_on() ? g_style_supported | (g_style_supported >> 10 & 0x1c) : g_style_supported; }
+static u32 style_shown(u32 st) {
+  u32 two = (st & 0x1c) << 10;
+  if(!joy2_on() || !two || !(g_style_supported & two) || (g_style_supported & st & 0x1c)) return st;
+  return st | two;
+}
+/* The Joy-Con 2 mouse sensor (nn::hid::GetJcmsState / GetJcmsStates, answered here for kernel.c's hooks). A handle is the npad in
+   byte 0 and the Joy-Con in byte 1 (0 left, 1 right); a state is 32 bytes: the sampling number at 8, the movement at 0x10 and 0x14,
+   attributes at 0x18 (bit 0 connected, bit 1 on a surface), the layout nxnative found; states come newest first. Sports Resort's
+   Skateboarding counts the connected sensors of every npad before it lets the player in (main+0x400900: GetJcmsState of both
+   Joy-Cons, attributes bit 0) and with none asked for the controllers again without end; the sport itself is played by sliding a
+   Joy-Con 2 on the table like a mouse.
+   An npad shown as Joy-Con 2 (style_shown) reads both sensors connected. Player 1's right one (the left one for a lone left Joy-Con)
+   lies on a surface (lifted while R is held: Skateboarding's jump) and moves with the captured PC mouse (its raw counts, about a Joy-Con 2's own scale: nxnative measured some
+   6,000 counts for a slow 10 cm slide) or, with no mouse captured, with the right stick (full tilt = jcms_stick counts a second).
+   One state is made at each input poll (jcms_tick), 16 are kept.
+   SWR_JCMS_STICK=<counts a second> (default 9000), SWR_JCMS_TEST=dx,dy[,seconds] (counts added at every poll, from that long after the start: for tests) */
+volatile int g_jcms_mouse_dx, g_jcms_mouse_dy, g_jcms_mouse_on; /* from the backend: the captured mouse's counts since the last poll */
+static volatile char g_single[SWR_PLAYERS];
+static struct {
+  i64 samp;
+  i32 dx, dy;
+  int up; /* lifted off the surface (R held) */
+} g_jring[16];
+static i64 g_jcms_n;       /* states made so far; the newest is g_jring[(n - 1) % 16] */
+static volatile int g_jcms_lock;
+static void jcms_tick(void) {
+  static u64 last;
+  static double fx, fy, stick = -1;
+  static int tdx, tdy;
+  static double tafter;
+  if(stick < 0) {
+    const char* e = getenv("SWR_JCMS_STICK");
+    stick = e && atof(e) > 0 ? atof(e) : 9000.0;
+    e = getenv("SWR_JCMS_TEST");
+    if(e) sscanf(e, "%d,%d,%lf", &tdx, &tdy, &tafter);
+  }
+  u64 now = plat_ns();
+  double dt = last ? (double)(now - last) / 1e9 : 0;
+  last = now;
+  if(dt > 0.05) dt = 0.05;
+  int mx = __atomic_exchange_n(&g_jcms_mouse_dx, 0, __ATOMIC_RELAXED), my = __atomic_exchange_n(&g_jcms_mouse_dy, 0, __ATOMIC_RELAXED);
+  if(g_jcms_mouse_on) {
+    fx += mx;
+    fy += my;
+  } else { /* the stick: up = away from the player, as a mouse pushed forward (its y grows towards the player) */
+    fx += g_pad.rx / 32767.0 * stick * dt;
+    fy -= g_pad.ry / 32767.0 * stick * dt;
+  }
+  if(tdx || tdy) { /* SWR_JCMS_TEST=dx,dy[,seconds]: from that long after the first poll on */
+    static u64 t0;
+    if(!t0) t0 = now;
+    if((double)(now - t0) / 1e9 >= tafter) {
+      fx += tdx;
+      fy += tdy;
+    }
+  }
+  i32 dx = (i32)fx, dy = (i32)fy;
+  fx -= dx;
+  fy -= dy;
+  while(__atomic_exchange_n(&g_jcms_lock, 1, __ATOMIC_ACQUIRE)) {}
+  i64 n = ++g_jcms_n;
+  g_jring[(n - 1) % 16].samp = n;
+  g_jring[(n - 1) % 16].dx = dx;
+  g_jring[(n - 1) % 16].dy = dy;
+  g_jring[(n - 1) % 16].up = (g_pad.buttons >> 7 & 1) != 0;
+  __atomic_store_n(&g_jcms_lock, 0, __ATOMIC_RELEASE);
+}
+/* up to max states of that sensor at out, newest first. Returns how many, or -1 when the npad is not shown as Joy-Con 2 (the SDK's
+   own reading is then left alone) */
+int hid_jcms_state(u32 handle, u8* out, int max) {
+  u32 id = handle & 0xff, side = handle >> 8 & 0xff;
+  if(!g_hid_shm || id > 7 || side > 1 || max < 1) return -1;
+  u32 shown = 0;
+  memcpy(&shown, kshmem_ptr(g_hid_shm) + HO_HidSharedMemory_npad + id * HS_HidNpadSharedMemoryEntry + HO_HidNpadInternalState_style_set, 4);
+  if(!(shown & (1u << 12 | 1u << (13 + side)))) return -1;
+  int moves = id == 0 && side == (g_single[0] == 'L' ? 0u : 1u), k = 0;
+  while(__atomic_exchange_n(&g_jcms_lock, 1, __ATOMIC_ACQUIRE)) {}
+  for(; k < max && k < 16 && g_jcms_n - k > 0; k++) {
+    u8* o = out + k * 32;
+    i64 n = g_jcms_n - k;
+    u32 attr = moves && !g_jring[(n - 1) % 16].up ? 3 : 1;
+    memset(o, 0, 32);
+    memcpy(o + 8, &n, 8);
+    if(moves) memcpy(o + 0x10, &g_jring[(n - 1) % 16].dx, 8);
+    memcpy(o + 0x18, &attr, 4);
+  }
+  __atomic_store_n(&g_jcms_lock, 0, __ATOMIC_RELEASE);
+  return k;
+}
 /* NpadAttribute bits of a controller's state */
 enum { HID_ATTR_CONNECTED = 1u << 0, HID_ATTR_WIRED = 1u << 1, HID_ATTR_LEFT_CONN = 1u << 2, HID_ATTR_LEFT_WIRED = 1u << 3,
        HID_ATTR_RIGHT_CONN = 1u << 4, HID_ATTR_RIGHT_WIRED = 1u << 5 };
@@ -47,7 +150,8 @@ static void lifo_push(u8* lifo, u32 esize, const void* state, u32 ssize, u64 sam
 /* npad index: 0..7 = No1..No8, 8 = Handheld (0x20), 9 = Other (0x10) */
 static void npad_setup(u8* base, int idx, u32 style, u32 devtype) {
   u8* e = base + HO_HidSharedMemory_npad + idx * HS_HidNpadSharedMemoryEntry;
-  memcpy(e + HO_HidNpadInternalState_style_set, &style, 4);
+  u32 shown = style_shown(style);
+  memcpy(e + HO_HidNpadInternalState_style_set, &shown, 4);
   u32 jam = 0;
   memcpy(e + HO_HidNpadInternalState_joy_assignment_mode, &jam, 4);
   u32 col[3] = {1, 0xFF323232u, 0xFF0A0A0A};
@@ -222,7 +326,7 @@ int swr_players_wanted(void) {     /* how many players the game takes (1 = only 
    lone Joy-Con upright (backend_seat_single). SWR_JOY_SINGLE=0: off, as before */
 char backend_seat_single(int s, u64* buttons, i32* x, i32* y) __attribute__((weak));
 static int g_hold_upright;                     /* the game asked for upright Joy-Cons (SetNpadJoyHoldType Vertical) */
-static volatile char g_single[SWR_PLAYERS];    /* npad p shows a lone Joy-Con: 'L' / 'R', 0 = not */
+/* g_single (declared above): npad p shows a lone Joy-Con: 'L' / 'R', 0 = not */
 static u32 g_single_style[SWR_PLAYERS];        /* and in which style: JoyLeft (bit 3) / JoyRight (bit 4) / JoyDual (bit 2) */
 static int single_on(void) {
   static int on = -1;
@@ -238,7 +342,7 @@ static u32 single_style(int p, char* kind, u64* btn, i32* x, i32* y) {
   char k = backend_seat_single(p, &bb, &xx, &yy);
   if(k != 'L' && k != 'R') return 0;
   u32 own = k == 'L' ? 1u << 3 : 1u << 4;
-  u32 st = (g_style_supported & own) ? own : (g_style_supported & (1u << 2)) ? 1u << 2 : 0;
+  u32 st = (style_sup() & own) ? own : (style_sup() & (1u << 2)) ? 1u << 2 : 0;
   if(!st) return 0;
   *kind = k;
   if(btn) {
@@ -528,6 +632,7 @@ void hid_update(void) {
   input_record_replay();
   u8* b = kshmem_ptr(g_hid_shm);
   g_samp++;
+  jcms_tick();
   single_restyle(b);
   u8 st[0x28];
   memset(st, 0, sizeof st);
@@ -676,7 +781,7 @@ void hid_update(void) {
 /* b25: players 2..4 on No2..No4. A player that connects (and the game takes) gets its npad set up as No1 is (one style: a Pro
    Controller if the game takes it, else dual Joy-Cons) and the npad's style event signaled; one that leaves, style 0 */
 static u32 px_style(u32* dev) {
-  if((g_style_supported & 1) || !(g_style_supported & (1u << 2))) {
+  if((g_style_supported & 1) || !(style_sup() & (1u << 2))) {
     *dev = 1u << 0;
     return 1u << 0;
   }
@@ -944,6 +1049,16 @@ void hid_imu_sample(int p, int side, const float acc[3], const float gyro[3], u6
     }
   }
   pm_unlock(&g_imu_mutex);
+}
+/* the motion watch's once-a-minute line (backend): 1 when the game has a motion buffer, and how many samples went into it since */
+int hid_imu_state(unsigned long long* written) {
+  pm_lock(&g_imu_mutex);
+  int on = g_imu_buf != 0;
+  u64 n = 0;
+  for(int i = 0; i < IMU_RINGS; i++) n += g_imu_num[i];
+  pm_unlock(&g_imu_mutex);
+  *written = n;
+  return on;
 }
 static void imu_enable(IpcCtx* c) {
   static int off = -1;
@@ -1279,7 +1394,7 @@ static SvcObj* new_hidsys(void) {
    joycons. two bits at once (FullKey|JoyDual) never happens on hw and nn::hid::GetVibrationDeviceHandles aborts on
    it (kirby and the forgotten land at boot) */
 static void no1_plain(u8* b) {
-  if((g_style_supported & 1) || !(g_style_supported & (1u << 2)))
+  if((g_style_supported & 1) || !(style_sup() & (1u << 2)))
     npad_setup(b, 0, 1u << 0, 1u << 0); /* FullKey, device: Pro Controller */
   else
     npad_setup(b, 0, 1u << 2, (1u << 4) | (1u << 5)); /* JoyDual, devices: left + right Joy-Con */

@@ -32,12 +32,15 @@ that snapshots folder, are ever removed. A game whose save folder is empty or mi
 import datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamepaths   # b45: the game's folders in either layout
+import cheats_launch   # cheats that are an edit of the save file, made at a start
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME = os.path.join(HERE, 'bin', 'runtime_linux_x11')
 SETTLE_S = 60
 KEEP = 10
 SNAP_NAME = re.compile(r'^\d{8}-\d{6}$')
+CHEAT_BACKUP = re.compile(r'^before-cheats-\d{8}-\d{6}$')   # cheats_prepare: the no-cheats snapshot. Never pruned; listed first, with a label
+CHEATS_USED = 'cheats-used'      # in the game's data folder: written by the runtime the first time any cheat is switched on or gives something
 EXPORT_MANIFEST = 'gameshelf-save.json'
 IMPORT_MAX_BYTES = 4 << 30      # an imported save, unpacked (the largest of the 7 games' saves is a few MB)
 IMPORT_MAX_FILES = 100000
@@ -159,18 +162,72 @@ def snapshot_saves(exe):
     return 'saves snapshotted to %s' % os.path.relpath(dst, gp.root)
 
 
+def cheats_prepare(exe):
+    """Cheats (runtime/cheats.c). With cheats=1 in the game's ini: the save as it is before the first start with cheats
+    is kept for good as <snapshots>/before-cheats-<time> (once; --restore before-cheats-<time> brings it back), and the title's
+    cheats table (profiles/<title id>/cheats.tsv) is put into the game's data folder when it differs"""
+    gp = gamepaths.of(exe)
+    try:
+        with open(gp.ini, encoding='utf-8', errors='replace') as f: on = bool(re.search(r'^\s*cheats\s*=\s*1\s*$', f.read(), re.M))
+    except OSError: on = False
+    if not on: return None
+    said = []
+    save = gp.save; snaps = gp.snapshots
+    if os.path.isdir(save) and any(os.scandir(save)):
+        os.makedirs(snaps, exist_ok=True)
+        have = sorted(n for n in os.listdir(snaps) if CHEAT_BACKUP.match(n) and os.path.isdir(os.path.join(snaps, n)))
+        used = os.path.exists(os.path.join(gp.data, CHEATS_USED))
+        # Until a cheat has really been used the snapshot follows the save (taken again at a start when the save changed), so it is
+        # the save of the last start before the first cheat. From the first use on it is frozen for good.
+        stale = bool(have) and not used and tree_sig(os.path.join(snaps, have[-1])) != tree_sig(save)
+        if not have or stale:
+            dst = os.path.join(snaps, 'before-cheats-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+            while os.path.exists(dst): time.sleep(1); dst = os.path.join(snaps, 'before-cheats-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+            r = subprocess.run(['cp', '-a', '--reflink=auto', save, dst], capture_output=True, text=True)
+            if r.returncode != 0: return 'the save could not be kept before cheats (%s): cheats stay as they are, the save has NO backup' % r.stderr.strip()[:200]
+            said.append('the save from before cheats is kept as %s (the no-cheats snapshot)' % os.path.basename(dst))
+            for old in have:      # the older copy it replaces (only while no cheat was ever used)
+                q = os.path.join(snaps, old)
+                if CHEAT_BACKUP.match(old) and os.path.dirname(q) == snaps and not os.path.islink(q) and q != dst: shutil.rmtree(q)
+    tid = None
+    try:
+        with open(os.path.join(gp.data, 'game.tsv'), encoding='utf-8', errors='replace') as f:
+            m = re.search(r'^title_id\s+([0-9A-Fa-f]{16})\s*$', f.read(), re.M); tid = m and m.group(1).upper()
+    except OSError: pass
+    src = tid and os.path.join(HERE, 'profiles', tid, 'cheats.tsv')
+    dst = os.path.join(gp.data, 'cheats.tsv')
+    if src and os.path.isfile(src):
+        try: same = open(src, 'rb').read() == open(dst, 'rb').read()
+        except OSError: same = False
+        if not same:
+            shutil.copyfile(src, dst + '.new'); os.replace(dst + '.new', dst)
+            said.append('cheats table put in')
+    # a cheat that is an edit of the save file (tools/cheats_launch.py): made here, at the start, while its row is On in the ini
+    try:
+        with open(gp.ini, encoding='utf-8', errors='replace') as f: m = re.search(r'^\s*cheat_on\s*=\s*(.*?)\s*$', f.read(), re.M)
+    except OSError: m = None
+    wanted = [x.split(':')[0] for x in m.group(1).split(',')] if m else []
+    if tid == cheats_launch.MKW_TID and 'unlock' in wanted and os.path.isdir(save):
+        r = cheats_launch.mkw_unlock(save, gp.data, os.path.join(HERE, 'profiles', tid, 'unlock.tsv'))
+        if r: said.append(r)
+    return '; '.join(said) or None
+
+
 def list_saves(exe):
     gp = gamepaths.of(exe); snaps = gp.snapshots
     out = []
     if os.path.isdir(snaps):
         for n in sorted(os.listdir(snaps), reverse=True):
             p = os.path.join(snaps, n)
-            if not SNAP_NAME.match(n) or not os.path.isdir(p): continue
+            pinned = bool(CHEAT_BACKUP.match(n))
+            if not (SNAP_NAME.match(n) or pinned) or not os.path.isdir(p): continue
             size = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(p) for f in fs)
             files = tree_sig(p)
             newest = max((m for _, _, m in files), default=0)
-            out.append({'name': n, 'taken': datetime.datetime.strptime(n, '%Y%m%d-%H%M%S').isoformat(), 'bytes': size,
+            out.append({'name': n, 'taken': datetime.datetime.strptime(n[-15:], '%Y%m%d-%H%M%S').isoformat(), 'bytes': size,
                         'files': len(files), 'saved': datetime.datetime.fromtimestamp(newest / 1e9).isoformat(timespec='seconds') if newest else ''})
+            if pinned: out[-1].update(label='No-cheats snapshot', pinned=True)      # the save from before the first cheat: kept for good
+    out.sort(key=lambda s: not s.get('pinned'))      # the no-cheats snapshot first, the rest newest first as before
     cur = gp.save
     same = tree_sig(cur) if os.path.isdir(cur) else None
     for s in out: s['current'] = same is not None and tree_sig(os.path.join(snaps, s['name'])) == same
@@ -250,7 +307,7 @@ def restore(exe, name):
     """the snapshot <name> becomes the save. Nothing is deleted: the save it replaces moves into the snapshots (named by the time now)"""
     name = os.path.basename(name)
     gp = gamepaths.of(exe); snaps = gp.snapshots; src = os.path.join(snaps, name); save = gp.save
-    if not SNAP_NAME.match(name) or not os.path.isdir(src): raise SystemExit('no snapshot %s' % name)
+    if not (SNAP_NAME.match(name) or CHEAT_BACKUP.match(name)) or not os.path.isdir(src): raise SystemExit('no snapshot %s' % name)
     not_running(exe)
     staged = save + '.restoring'
     if os.path.exists(staged): raise SystemExit('%s is in the way (an earlier restore stopped?)' % staged)
@@ -299,7 +356,7 @@ def main():
         msg = rollback(exe)
         if msg: print('prelaunch: ' + msg)
         return 0
-    for step in (swap_runtime, snapshot_saves):
+    for step in (swap_runtime, snapshot_saves, cheats_prepare):
         try:
             msg = step(exe)
             if msg: print('prelaunch: ' + msg)

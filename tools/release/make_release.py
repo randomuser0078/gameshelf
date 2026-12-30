@@ -28,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 PINS = json.load(open(os.path.join(HERE, 'pins.json'), encoding='utf-8'))
 sys.path.insert(0, os.path.dirname(HERE))
+import swrpaths        # the games folder (SWR_GAMES): releases, their downloads and the old-Linux sandbox live in it
 import content_guard   # tools/content_guard.py (d7): game data, keys and generated game code by name AND content
 
 
@@ -219,7 +220,8 @@ def processor_audit(root):
 # sandbox (s2r-builds/research/old-build: run-qt.sh build-qt / build-sdl / build-gameshelf). The release keeps Qt's layout
 # (gameshelf/lib, plugins, qml): Qt's libraries and plugins find lib/ relative to themselves, the program has RUNPATH $ORIGIN/lib,
 # and nothing is set in the environment (it would leak into the games and tools Game Shelf starts)
-OLD_BUILD = os.path.expanduser('~/Projects/s2r-builds/research/old-build')
+OLD_BUILD = os.path.join(swrpaths.GAMES, 'research', 'old-build')
+RELEASES = os.path.join(swrpaths.GAMES, 'release')   # where release folders are made, with downloads/ for the pinned archives
 QT_PLUGINS = {   # what Game Shelf loads: X11 + Wayland windows, its pictures and icons, typing, the desktop's file dialogs
     'platforms': ['libqxcb.so', 'libqwayland-egl.so', 'libqwayland-generic.so'],
     'xcbglintegrations': None, 'wayland-shell-integration': None, 'wayland-decoration-client': None,
@@ -421,10 +423,10 @@ def write_sums(root):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--out', default=os.path.expanduser('~/Projects/s2r-builds/release'))
-    ap.add_argument('--gameshelf', default=(os.path.join(REPO, 'launcher') if os.path.isdir(os.path.join(REPO, 'launcher')) else os.path.expanduser('~/Projects/gameshelf')),
+    ap.add_argument('--out', default=RELEASES)
+    ap.add_argument('--gameshelf', default=(os.path.join(REPO, 'launcher') if os.path.isdir(os.path.join(REPO, 'launcher')) else os.path.join(os.path.dirname(REPO), 'gameshelf')),
                     help="the launcher's source: launcher/ in this repository, else a checkout of its own")
-    ap.add_argument('--cache', default=os.path.expanduser('~/Projects/s2r-builds/release/downloads'))
+    ap.add_argument('--cache', default=os.path.join(RELEASES, 'downloads'))
     ap.add_argument('--pack', metavar='DIR', help='then pack the folder into DIR as an AppImage and a tar.gz (pack_release.py)')
     a = ap.parse_args()
     for tool in ('git', 'objdump'):
@@ -456,7 +458,8 @@ def main():
         for b in ('bin/runtime_linux_x11', 'bin/oozd', 'tools/texprep/texprep'): os.utime(os.path.join(tmp, 'recomp', b))
         # the runtime this release is made with: every game takes it at its next start (prelaunch.release_runtime). Only one that
         # passed its check: nothing else may reach a player's games
-        rmd5 = hashlib.md5(open(os.path.join(tmp, 'recomp', 'bin', 'runtime_linux_x11'), 'rb').read()).hexdigest()
+        rbytes = open(os.path.join(tmp, 'recomp', 'bin', 'runtime_linux_x11'), 'rb').read()
+        rmd5 = hashlib.md5(rbytes).hexdigest()
         try:
             with open(os.path.join(REPO, 'bin', 'runtime-checks.json'), encoding='utf-8') as f: verdict = json.load(f).get(rmd5, {}).get('verdict')
         except (OSError, ValueError): verdict = None

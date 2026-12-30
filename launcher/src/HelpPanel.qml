@@ -217,11 +217,12 @@ PanelFrame {
                            + "<b>+</b> Options, <b>−</b> Help, and in an open case <b>X</b> Earlier saves, <b>Y</b> Pictures. A and B follow "
                            + "your Controls. The arrow keys and Enter move the same ring.") }
             Tip { head: qsTr("Buttons and keys")
-                  body: qsTr("<b>Controls</b> (C, or Options) changes what each controller button and keyboard key does, "
-                           + "for every game: click an action, then press the button or key you want for it. One game can have "
+                  body: qsTr("<b>Controls</b> (C, or Options, Input settings) has two pages, <b>Key bindings</b> and <b>Button bindings</b>: "
+                           + "what each keyboard key and controller button does, for every game. They look and work like the same "
+                           + "pages in a game's pause menu: choose an action, then press the key or button you want for it. One game can have "
                            + "its own: <b>Controls</b> in its open case (or C there). Other games keep the shelf's.") }
             Tip { head: qsTr("Sticks, rumble and motion")
-                  body: qsTr("<b>Controller tuning</b>, inside Controls, sets each controller's dead zones, sensitivity, rumble and "
+                  body: qsTr("<b>Controller tuning</b>, in Options, Input settings, and on the Button bindings page, sets each controller's dead zones, sensitivity, rumble and "
                            + "motion, and has a live test that shows what the controller sends.") }
             PanelButton { label: qsTr("Buttons and keys…"); onClicked: panel.openControls() }
             Keys { rowW: panel.colW; rows: [[["C"], qsTr("Controls: change buttons and keys")]] }
@@ -239,8 +240,8 @@ PanelFrame {
             spacing: 12
             PanelHeading { text: qsTr("THE PAUSE MENU"); topPadding: 0 }
             Tip { head: qsTr("Esc, or the Home button")
-                  body: qsTr("Opens the pause menu over the game, and the game waits. From it: <b>Resume</b>, <b>Settings</b> "
-                           + "(display, sound, frame rate), <b>Controls</b>, <b>Players</b>, <b>Take a screenshot</b> and <b>Quit game</b>.") }
+                  body: qsTr("Opens the pause menu over the game, and the game waits. From it: <b>Resume</b>, <b>Input settings</b> "
+                           + "(keyboard and mouse, controller, players), <b>Sound and picture</b>, <b>Settings</b>, <b>Take a screenshot</b> and <b>Quit game</b>.") }
             Tip { head: qsTr("Players")
                   body: qsTr("The Players page shows which controller is which player, pairs or reconnects a controller, "
                            + "and switches Joy-Cons between a pair and one per player without leaving the game.") }
@@ -282,8 +283,8 @@ PanelFrame {
                   body: qsTr("After a system update, something a game needs may be gone (a graphics driver, a library). "
                            + "<b>Check this PC</b> looks at everything and says what is missing and how to get it.") }
             Tip { head: qsTr("A game is slow or runs out of memory")
-                  body: qsTr("Try <b>Handheld</b> inside the game's case, and <b>Save memory</b> in Options, Graphics. On a laptop, "
-                           + "plug it in and choose the dedicated graphics chip in Options, Graphics.") }
+                  body: qsTr("Try <b>Handheld</b> inside the game's case, and <b>Save memory</b> in Options, Sound and picture. On a laptop, "
+                           + "plug it in and choose the dedicated graphics chip in Options, Sound and picture.") }
             PanelButton { label: qsTr("Check this PC…"); onClicked: panel.openSetup() }
         }
         Column {

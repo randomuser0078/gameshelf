@@ -35,13 +35,20 @@ int main(void){
   /* keyboard: the defaults */
   CHECK(be_keys_of("", act("a"), k, sizeof k) == 2); SAME(k, "x space");
   CHECK(be_keys_of("", act("ls_up"), k, sizeof k) == 1); SAME(k, "w");
-  /* binding makes the key the action's only key, where its first key was, and takes it from others */
-  CHECK(be_key_bind("x:a space:a z:b", act("a"), "z", o, sizeof o)); SAME(o, "z:a");
-  CHECK(be_key_bind("x:a space:a z:b c:x", act("b"), "x", o, sizeof o)); SAME(o, "space:a x:b c:x");
-  CHECK(be_key_bind("x:a", act("zr"), "Shift_L", o, sizeof o)); SAME(o, "x:a Shift_L:zr");
+  /* binding adds the key to the action, after its last key, and takes it from others (1 = added) */
+  CHECK(be_key_bind("x:a space:a z:b", act("a"), "z", o, sizeof o) == 1); SAME(o, "x:a space:a z:a");
+  CHECK(be_key_bind("x:a space:a z:b c:x", act("b"), "x", o, sizeof o) == 1); SAME(o, "space:a z:b x:b c:x");
+  CHECK(be_key_bind("x:a", act("zr"), "Shift_L", o, sizeof o) == 1); SAME(o, "x:a Shift_L:zr");
+  /* a key the action already has is taken off (2), the others stay */
+  CHECK(be_key_bind("x:a space:a z:b", act("a"), "space", o, sizeof o) == 2); SAME(o, "x:a z:b");
+  CHECK(be_key_bind("x:a space:a z:b", act("b"), "z", o, sizeof o) == 2); SAME(o, "x:a space:a");
+  CHECK(be_key_has("x:a space:a", act("a"), "space") && !be_key_has("x:a space:a", act("a"), "pace") && !be_key_has("x:a", act("b"), "x"));
+  /* an action holds BE_KEYS_MAX keys: one more changes nothing (3), taking one off still works */
+  CHECK(be_key_bind("q:a w:a e:a r:a z:b", act("a"), "t", o, sizeof o) == 3); SAME(o, "q:a w:a e:a r:a z:b");
+  CHECK(be_key_bind("q:a w:a e:a r:a z:b", act("a"), "w", o, sizeof o) == 2); SAME(o, "q:a e:a r:a z:b");
   /* from the empty (default) map: the whole default table is written with the change */
   CHECK(be_key_bind("", act("a"), "f", o, sizeof o));
-  CHECK(be_keys_of(o, act("a"), k, sizeof k) == 1); SAME(k, "f");
+  CHECK(be_keys_of(o, act("a"), k, sizeof k) == 3); SAME(k, "x space f");
   CHECK(be_keys_of(o, act("b"), k, sizeof k) == 1); SAME(k, "z");
   /* reserved keys never bind */
   CHECK(!be_key_bind("", act("a"), "Escape", o, sizeof o));
@@ -50,7 +57,7 @@ int main(void){
   CHECK(be_key_bind("", act("a"), "F", o, sizeof o));   /* the letter F is fine */
   CHECK(!be_key_bind("", act("a"), "Super_L", o, sizeof o));
   /* mouse buttons bind like keys */
-  CHECK(be_key_bind("", act("y"), "mouse_left", o, sizeof o)); CHECK(be_keys_of(o, act("y"), k, sizeof k) == 1); SAME(k, "mouse_left");
+  CHECK(be_key_bind("", act("y"), "mouse_left", o, sizeof o)); CHECK(be_keys_of(o, act("y"), k, sizeof k) == 2); SAME(k, "v mouse_left");
   CHECK(key_mouse_code("mouse_left") == KEY_MOUSE_BASE + 1 && key_mouse_code("mouse_x") == 0);
   SAME(be_key_label("mouse_left", k, sizeof k), "Left click");
   /* labels */

@@ -779,9 +779,17 @@ class MeshStage(Pass):
     OpIAdd, OpIMul, OpUDiv, OpUMod, OpIEqual, OpULessThan, OpShiftRightLogical, OpBitwiseAnd, OpBitcast = 128, 132, 134, 137, 170, 176, 194, 199, 124
     OpSetMeshOutputsEXT, OpEmitMeshTasksEXT, OpUMin_ = 5295, 5294, 38
     BLOCK = 32
+    # A payload larger than Vulkan's (maxTaskPayloadSize: 16384 on every PC chip seen; the console's goes to 28 KB in Switch Sports Resort's water, with twice that in shared
+    # memory) goes through a ring in a storage buffer, 'mesh_payload': the task writes it there and hands over its place, the mesh shader reads its input from it. The shared
+    # memory loses the input area. Past the limits NVIDIA faulted in the first such draw (Xid 13, the game frozen) and AMD drew the water black (b64, 2026-12-29).
+    # In the options, so only these shaders get another ident
+    MAX_PAYLOAD = 16384
+    RING_WORDS, RING_HEAD = 1 << 24, 4   # vk_replay.c PAYBUF_*: word 0 is the ring's head, the ring starts at word 4, with room for one payload past its end
 
     def __init__(self, info):
         self.i = info; self.options = hex(hash_info(info))
+        self.big = info['payload'] > self.MAX_PAYLOAD and (info['kind'] == 'ts' or bool(info.get('task')))
+        if self.big: self.options += ' payload_buffer1'
 
     def applies(self, m, stage): return True
 
@@ -791,6 +799,8 @@ class MeshStage(Pass):
         glsl = m.ensure_glsl()   # first: it can insert an instruction, and indices into m.ins are taken below
         lay, _ = ms.memory(i)
         wg, inp, out, prim = lay[0] >> 2, lay[1] >> 2, lay[2] >> 2, lay[3]
+        full_out = out; delta = out - inp - 4 if self.big else 0   # big: the input area keeps its first 4 words, what follows it moves down
+        out -= delta; prim -= 4 * delta
         ep = m.entry_points()[0]; old = ep['func']
         wv = [x for x in m.ins if x[0] & 0xffff == OpVariable and x[3] == 4]
         if len(wv) != 1: raise ValueError('%s: %d workgroup variables' % (kind, len(wv)))
@@ -802,6 +812,12 @@ class MeshStage(Pass):
         fnt = m.ensure_type(OpTypeFunction, [voidt])
         c = lambda v: m.ensure_const(uint, [v])
         self.c = c
+        if self.big:   # the shared memory without the input area, and room for the parallel copy's last round
+            old_words = m.inst(m.inst(m.inst(wv[0][1])[3])[3])[3]
+            sm = m.ensure_type(OpTypeArray, [uint, c(old_words - delta + i['threads'])]); smp = m.ensure_type(OpTypePointer, [4, sm])
+            k0 = m.defs[mem]; x0 = m.ins.pop(k0); x0[1] = smp
+            m.reindex(); m.ins.insert(m.first_function_index(), x0); m.reindex()   # after its new type
+            wv = [x0]
         # the stage memory starts at zero
         null = m.new_id(); wtype = m.inst(wv[0][1])[3]
         m.ins.insert(m.defs[mem], [3 << 16 | self.OpConstantNull_, wtype, null]); m.reindex()
@@ -816,7 +832,7 @@ class MeshStage(Pass):
         else: lid = var(uintp_in, 1); m.add_decoration([4 << 16 | OpDecorate, lid, 11, 29])   # LocalInvocationIndex
         wid = var(uvec3p, 1); m.add_decoration([4 << 16 | OpDecorate, wid, 11, 26])     # WorkgroupId
         pay_words = max(i['payload'] + 3 >> 2, 1)
-        payt = m.ensure_type(OpTypeArray, [uint, c(pay_words)])
+        payt = m.ensure_type(OpTypeArray, [uint, c(1 if self.big else pay_words)])
         payp = m.ensure_type(OpTypePointer, [5402, payt]); payi = m.ensure_type(OpTypePointer, [5402, uint])
         payload = var(payp, 5402) if kind == 'ts' or i.get('task') else 0
         sets = []
@@ -843,6 +859,16 @@ class MeshStage(Pass):
                 v = var(ovp, 3); m.add_decoration([4 << 16 | OpDecorate, v, 30, a]); psets.append((v, w))
             tri = var(iap, 3); m.add_decoration([4 << 16 | OpDecorate, tri, 11, 5296])
         self.spirv_14(m)
+        if self.big:
+            ra, st, vp = m.new_id(), m.new_id(), m.new_id(); at = m.types_end()
+            m.ins[at:at] = [[3 << 16 | 29, ra, uint], [3 << 16 | OpTypeStruct, st, ra], [4 << 16 | OpTypePointer, vp, 12, st]]; m.reindex()
+            binding = max([w[0] for d in m.decor.values() for dd, w in d if dd == DecBinding], default=-1) + 1
+            ring = var(vp, 12); ringe = m.ensure_type(OpTypePointer, [12, uint])
+            for w in ([4 << 16 | OpDecorate, ra, 6, 4], [3 << 16 | OpDecorate, st, 2], [5 << 16 | OpMemberDecorate, st, 0, 35, 0], [4 << 16 | OpMemberDecorate, st, 0, 23],
+                      [4 << 16 | OpDecorate, ring, DecDescriptorSet, 0], [4 << 16 | OpDecorate, ring, DecBinding, binding]): m.add_decoration(w)
+            nm = encode_string('mesh_payload'); k = max(q for q, x in enumerate(m.ins) if x[0] & 0xffff == OpName) + 1
+            m.ins.insert(k, [(2 + len(nm)) << 16 | OpName, ring] + nm); m.reindex()
+            self.big_body(mem, memp, inp, full_out, delta, payload if kind == 'ms' else 0, payi, ring, ringe)
         k1 = m.add_capability(5283)
         at = max(k for k, x in enumerate(m.ins) if x[0] & 0xffff == OpCapability) + 1
         name = encode_string('SPV_EXT_mesh_shader')
@@ -874,7 +900,14 @@ class MeshStage(Pass):
             self.code += [[3 << 16 | self.OpSelectionMerge, b, 0], [4 << 16 | self.OpBranchConditional, is0, a, b], [2 << 16 | self.OpLabel_, a]]
             fn(); self.code += [[2 << 16 | self.OpBranch, b], [2 << 16 | self.OpLabel_, b]]
         barrier = lambda: self.code.append([4 << 16 | self.OpControlBarrier, c(2), c(2), c(0x108)])
-        if kind == 'ms' and i.get('task'):
+        ringat = lambda b_, n: e(65, ringe, ring, c(0), e(self.OpIAdd, uint, b_, n))   # b_: a payload's first word in the buffer
+        if kind == 'ms' and self.big:
+            def fill():
+                b_ = e(61, uint, e(65, payi, payload, c(0)))
+                memw(c(wg), tg); memw(c(inp), tg)
+                for q in (1, 2, 3): memw(c(inp + q), e(61, uint, ringat(b_, c(q))))
+            first_only(fill)
+        elif kind == 'ms' and i.get('task'):
             def fill():
                 self.loop(c(pay_words), lambda n: memw(e(self.OpIAdd, uint, c(inp), n), e(61, uint, e(65, payi, payload, n))))
                 memw(c(wg), tg); memw(c(inp), tg)
@@ -884,10 +917,23 @@ class MeshStage(Pass):
         barrier()
         self.code.append([4 << 16 | self.OpFunctionCall, voidt, m.new_id(), old])
         barrier()
+        if kind == 'ts' and self.big:   # every thread copies its share of the payload into the ring; its place goes through word 1 (free: the input starts at word 4)
+            thr = i['threads']; rounds = (pay_words + thr - 1) // thr
+            def take():
+                h = e(234, uint, e(65, ringe, ring, c(0), c(0)), c(1), c(0), c(rounds * thr))   # OpAtomicIAdd
+                memw(c(1), e(self.OpIAdd, uint, e(self.OpBitwiseAnd, uint, h, c(self.RING_WORDS - 1)), c(self.RING_HEAD)))
+            first_only(take); barrier()
+            rb = memr(c(1))
+            def share(k):
+                n = e(self.OpIAdd, uint, e(self.OpIMul, uint, k, c(thr)), lv)
+                self.store(ringat(rb, n), memr(e(self.OpIAdd, uint, c(out), n)))
+            self.loop(c(rounds), share)
+            self.code.append([4 << 16 | self.OpControlBarrier, c(2), c(1), c(0x148)])   # the ring's words reach the mesh shaders this task launches
         a, b = m.new_id(), m.new_id()
         self.code += [[3 << 16 | self.OpSelectionMerge, b, 0], [4 << 16 | self.OpBranchConditional, is0, a, b], [2 << 16 | self.OpLabel_, a]]
         if kind == 'ts':
-            self.loop(c(pay_words), lambda n: self.store(e(65, payi, payload, n), memr(e(self.OpIAdd, uint, c(out), n))))
+            if self.big: self.store(e(65, payi, payload, c(0)), rb)
+            else: self.loop(c(pay_words), lambda n: self.store(e(65, payi, payload, n), memr(e(self.OpIAdd, uint, c(out), n))))
             count = e(12, uint, glsl, 38, memr(c(out + 1)), c(1024))   # UMin
             self.code.append([5 << 16 | self.OpEmitMeshTasksEXT, count, c(1), c(1), payload])
         else:
@@ -927,6 +973,55 @@ class MeshStage(Pass):
         self.code += [[1 << 16 | self.OpReturn_], [1 << 16 | OpFunctionEnd]]
         m.ins += self.code; m.reindex()
         return True
+
+    def big_body(self, mem, memp, inp, full_out, delta, payload, payi, ring, ringe):
+        """The translated body on the smaller shared memory: an access past the input area moves down by delta words; a mesh shader's load of the input reads the ring instead
+        (the function below). payload: the mesh shader's payload variable, 0 for a task"""
+        m, uint, boolt, c = self.m, self.uint, self.boolt, self.c
+        for v in (0, 1, 7, inp, full_out, delta, inp + 4): c(v)   # made now: m.ins may not move below
+        fnt = m.ensure_type(OpTypeFunction, [uint, uint]) if payload else 0
+        fn = m.new_id() if payload else 0
+        types = {}
+        for x in m.ins:
+            r = result_id(x)
+            if r and len(x) > 2 and x[2] == r: types[r] = x[1]
+        idx_of, out_ins = {}, []
+        def put(code, op, t, *a):
+            r = m.new_id(); code.append([(3 + len(a)) << 16 | op, t, r] + list(a)); return r
+        for x in m.ins:
+            op = x[0] & 0xffff
+            if op in (OpAccessChain, OpInBoundsAccessChain) and x[3] == mem:
+                if len(x) != 5: raise ValueError('mesh_stage: an access chain of %d indices into the stage memory' % (len(x) - 4))
+                ix = x[4]
+                if types.get(ix) != uint: ix = put(out_ins, self.OpBitcast, uint, ix)
+                idx_of[x[2]] = ix
+                past = put(out_ins, self.OpULessThan, boolt, ix, c(full_out))
+                low = put(out_ins, self.OpBitwiseAnd, uint, ix, c(7))
+                high = put(out_ins, 130, uint, ix, c(delta))   # OpISub
+                out_ins.append(x[:4] + [put(out_ins, 169, uint, past, low, high)])   # OpSelect
+                continue
+            if op == OpLoad and payload and x[3] in idx_of:
+                out_ins.append([5 << 16 | self.OpFunctionCall, uint, x[2], fn, idx_of[x[3]]]); continue
+            if op not in (OpLoad, OpStore, OpName, OpDecorate) and not 227 <= op <= 242 and any(w in idx_of for w in x[1:]):
+                raise ValueError('mesh_stage: opcode %d takes a pointer into the stage memory' % op)
+            out_ins.append(x)
+        m.ins[:] = out_ins; m.reindex()
+        if not payload: return
+        code = self.code
+        ix, l0, a, b, z = (m.new_id() for _ in range(5))
+        code += [[5 << 16 | OpFunction, uint, fn, 0, fnt], [3 << 16 | 55, uint, ix], [2 << 16 | self.OpLabel_, l0]]
+        rel = put(code, 130, uint, ix, c(inp + 4)); isin = put(code, self.OpULessThan, boolt, rel, c(delta))
+        code += [[3 << 16 | self.OpSelectionMerge, z, 0], [4 << 16 | self.OpBranchConditional, isin, a, b], [2 << 16 | self.OpLabel_, a]]
+        base = put(code, OpLoad, uint, put(code, OpAccessChain, payi, payload, c(0)))
+        at = put(code, self.OpIAdd, uint, base, put(code, 130, uint, ix, c(inp)))
+        va = put(code, OpLoad, uint, put(code, OpAccessChain, ringe, ring, c(0), at))
+        code += [[2 << 16 | self.OpBranch, z], [2 << 16 | self.OpLabel_, b]]
+        past = put(code, self.OpULessThan, boolt, ix, c(full_out))
+        sel = put(code, 169, uint, past, put(code, self.OpBitwiseAnd, uint, ix, c(7)), put(code, 130, uint, ix, c(delta)))
+        vb = put(code, OpLoad, uint, put(code, OpAccessChain, memp, mem, sel))
+        code += [[2 << 16 | self.OpBranch, z], [2 << 16 | self.OpLabel_, z]]
+        r = put(code, 245, uint, va, a, vb, b)   # OpPhi
+        code += [[2 << 16 | 254, r], [1 << 16 | OpFunctionEnd]]
 
     def spirv_14(self, m):
         """BufferBlock left the language after 1.3: Block, in the StorageBuffer class, with the access chains that start at those variables"""

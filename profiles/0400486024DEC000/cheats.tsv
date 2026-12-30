@@ -1,0 +1,301 @@
+# Ocarina of Time (Switch 2), update 1.1.1: cheats (runtime/cheats.c has the format).
+# The value names are the game's own (its game data manager); PlayerStatus.Life / MaxLife / CurrentRupee / MP / MPMax are
+# TOoT-R's and Longshot's findings for this build, each checked here on a hidden run (research/cheats/notes.md).
+build main E0F3CCFA
+
+# The page's order: sections (headings), then the rows under them. Get Item (below) falls under Money and items.
+section Player
+cheat health  toggle  Immortal
+cheat magic   toggle  Infinite_Magic
+cheat ohk     toggle  One-Hit_Kills
+section Money_and_items
+cheat rupees  toggle  Infinite_Rupees
+cheat ammo    toggle  Infinite_Ammo
+
+# Health: the game data value PlayerStatus.Life is only a copy the game writes from Link's real life (a write to it is undone
+# within a second), so the cheat fills the real one. Every actor with life owns a "life part" ([[actor+0x270]+0x2b8]) with the
+# life holder at +0x1c10 and the max-life holder at +0x1c18 (the number is the i32 at holder+8, in quarter hearts). Link's
+# actor is reached from fixed places in main: two of the 397 paths that held on two saves, two areas and three times
+# (research/cheats/notes.md, 12-23). Nothing is written unless the holder is of Link's own class (main+4b63438; every other
+# actor's is main+4b4c400), and never at 0 (Link is down: the game's own game over runs).
+# The refill alone is not "no damage" (one hit that takes all of the full life would still down Link): the site line below
+# is the other half.
+value health  i32  main+4e43b68>38>40>270>2b8>1c10>8  fill main+4e43b68>38>40>270>2b8>1c18>8  range 1 400  is main+4e43b68>38>40>270>2b8>1c10>0 main+4b63438
+value health  i32  main+4e6ba20>78>40>270>2b8>1c10>8  fill main+4e6ba20>78>40>270>2b8>1c18>8  range 1 400  is main+4e6ba20>78>40>270>2b8>1c10>0 main+4b63438
+# Rupees: filled to the wallet's limit and so held there while on (user, 12-23). The limit is the game data Int with the hash
+# e0010a50 (name not known): it sits with the other carry limits (20 nuts, 30 seeds, 10 sticks, then 200) right after
+# CurrentRupee / Life / MaxLife in the game's own list (research/cheats/ocgd1/ints.tsv).
+value rupees  i32  gd:Int:PlayerStatus.CurrentRupee  fill gd:Int:0xe0010a50              range 0 9999
+value magic   i32  gd:Int:PlayerStatus.MP            fill gd:Int:PlayerStatus.MPMax    range 0 1000
+# Infinite Magic, the other half: the refill alone shows a spend for a frame and the game's magic bar flashes the spent part
+# (user, 12-23). Every store of a game data Int goes through main+163b70 (w1 = the new value, w2 = the name's hash): a store
+# to PlayerStatus.MP (hash 76b18200) is made the full amount, so the bar never sees less. Needs the game code built with the
+# tap at 163b80 (patches-cheats.tsv); without it this line does nothing and the refill above still holds the magic.
+site  magic  main 163b80 set w1 gd:Int:PlayerStatus.MPMax if w2 eq 1991344640
+# The game's own magic count is not that value: Link keeps it at +3afc and copies it into PlayerStatus.MP every
+# frame (main+1639b0, the copy is the store above; seen 12-23: with only the lines above the bar stayed full while this count
+# went 480 -> 300 over three Din's Fire). Held full here, so the magic never runs out. Link's object and the test for it as for health.
+value magic   i32  main+4e43b68>38>40>270>2b8>3afc  fill gd:Int:PlayerStatus.MPMax  range 0 1000  is main+4e43b68>38>40>270>2b8>1c10>0 main+4b63438
+value magic   i32  main+4e6ba20>78>40>270>2b8>3afc  fill gd:Int:PlayerStatus.MPMax  range 0 1000  is main+4e6ba20>78>40>270>2b8>1c10>0 main+4b63438
+
+# Immortal, the other half: Link takes no damage. Every actor's life goes down in one place only, main+49d8c0 (x19 = the life
+# part; after 49dcbc w9 = the damage of this frame, clamped at 0 or more; 49dcf8 writes life - w9). For Link's life part
+# (holder class main+4b63438) the damage is made 0, so the write keeps the life. The hit itself still plays (flinch, knock
+# back). Needs the game code built with profiles/.../patches-cheats.tsv (the tap at 49dcbc).
+site  health  main 49dcbc set w9 0 if [x19>1c10>0] eq main+4b63438
+
+# One-Hit Kills, at the same place: the real damage is put aside (w13 is free there), any real hit (more than 0) becomes huge,
+# and Link gets his own real damage back. A frame without a hit has 0 and stays 0. The game itself stops a hit at a boss's
+# next phase (its life gates), so a boss takes one hit a phase. Anything with life breaks in one hit (signs, bushes).
+# Static study research/cheats/ocmore/plan.md; NOT yet seen on a real enemy (the user's test).
+site  ohk  main 49dcbc set w13 w9
+site  ohk  main 49dcbc set w9 999999 if w9 gt 0
+site  ohk  main 49dcbc set w9 w13 if [x19>1c10>0] eq main+4b63438
+
+# Infinite Ammo: the counts are the game data values themselves (no private count as magic has; ocmore/plan.md), filled to the
+# bag's limit. No bag = limit 0 = nothing given. Bombchus share the bomb limit and are held only once one is owned.
+value ammo i32 gd:Int:PouchData.Item_Arrow_Normal.StockNum fill gd:Int:PouchContentMaxNum.Arrow     range 0 999
+value ammo i32 gd:Int:PouchData.Item_Bomb.StockNum         fill gd:Int:PouchContentMaxNum.Bomb      range 0 999
+value ammo i32 gd:Int:PouchData.Item_Bombchu.StockNum      fill gd:Int:PouchContentMaxNum.Bomb      range 1 999
+value ammo i32 gd:Int:PouchData.Item_DekuNut.StockNum      fill gd:Int:PouchContentMaxNum.DekuNut   range 0 999
+value ammo i32 gd:Int:PouchData.Item_DekuSeed.StockNum     fill gd:Int:PouchContentMaxNum.DekuSeed  range 0 999
+value ammo i32 gd:Int:PouchData.Item_DekuStick.StockNum    fill gd:Int:PouchContentMaxNum.DekuStick range 0 999
+
+# ---- Get Item (written by research/cheats/getitem/gen_tables.py from getitem/ocarina/items.tsv)
+# call = the game's own add (runtime/cheats.c give_call); set / add = the dungeon values, which that function does not reach.
+# Ammo asks for 999: the game caps it at what the bag holds. Story things show up but do not move the story.
+cheat item give Get_Item
+group item Weapons_and_Equipment
+give item Biggoron_Sword call Item_Sword_Biggoron 1
+give item Broken_Giant's_Knife call Item_Sword_BrokenGiant 1
+give item Giant's_Knife call Item_Sword_Giant 1
+give item Kokiri_Sword call Item_Sword_Kokiri 1
+give item Master_Sword call Weapon_Sword_Master 1
+give item Mirror_Shield call Item_Shield_Mirror 1
+give item Deku_Shield call Weapon_Shield_Deku 1
+give item Hylian_Shield call Weapon_Shield_Hylian 1
+give item Kokiri_Tunic call Obj_Armor_Child_Normal 1
+give item Hero's_Clothes call Armor_Adult_Normal 1
+give item Goron_Tunic call Armor_Adult_Goron 1
+give item Zora_Tunic call Armor_Adult_Zora 1
+give item Iron_Boots call Item_HeavyBoot 1
+give item Hover_Boots call Item_HoverBoot 1
+give item Fairy_Bow call Item_Range_Bow 1
+give item Fairy_Slingshot call Item_Range_SlingShot 1
+group item Items
+give item Boomerang call Item_Boomerang 1
+give item Fishing_Rod call Item_FishingRod 1
+give item Megaton_Hammer call Item_Hammer 1
+give item Hookshot call Item_Hookshot 1
+give item Longshot call Item_Longshot 1
+give item Sinking_Lure call Weapon_SinkingLure 1
+give item Fire_Arrow call Item_Arrow_Fire 1
+give item Ice_Arrow call Item_Arrow_Ice 1
+give item Light_Arrow call Item_Arrow_Light 1
+give item Din's_Fire call Item_DinFire 1
+give item Farore's_Wind call Item_FaroreWind 1
+give item Nayru's_Love call Item_NayruLove 1
+give item Empty_Bottle call Item_Bottle 1
+give item Big_Poe call Item_Bottle_BigPoe 1
+give item Blue_Fire call Item_Bottle_BlueFire 1
+give item Blue_Potion call Item_Bottle_BluePotion 1
+give item Bug call Item_Bottle_Bug 1
+give item Fairy call Item_Bottle_Fairy 1
+give item Fish call Item_Bottle_Fish 1
+give item Green_Potion call Item_Bottle_GreenPotion 1
+give item Half-Full_Lon_Lon_Milk call Item_Bottle_HalfMilk 1
+give item Bottle call Item_Bottle_Letter 1
+give item Lon_Lon_Milk call Item_Bottle_Milk 1
+give item Poe call Item_Bottle_Poe 1
+give item Red_Potion call Item_Bottle_RedPotion 1
+group item Upgrades
+give item Gift_of_Halved_Damage call Item_FairyBless_DefenseDouble 1
+give item Gift_of_Improved_Spin call Item_FairyBless_MP 1
+give item Gift_of_Doubled_Magic call Item_FairyBless_MPDouble 1
+give item Heart_Container call Obj_Heart_Container 1
+give item Piece_of_Heart call Obj_Heart_Piece 1
+give item Golden_Gauntlets call Item_Gauntlet_Gold 1
+give item Goron_Bracelet call Item_Gauntlet_Goron 1
+give item Silver_Gauntlets call Item_Gauntlet_Silver 1
+give item Golden_Scale call Item_Scale_Gold 1
+give item Silver_Scale call Item_Scale_Silver 1
+give item Giant's_Wallet call Item_Wallet_Large 1
+give item Adult's_Wallet call Item_Wallet_Medium 1
+give item Kokiri_Wallet call Item_Wallet_Small 1
+give item Biggest_Quiver call Item_Quiver_Large 1
+give item Bigger_Quiver call Item_Quiver_Medium 1
+give item Quiver call Item_Quiver_Small 1
+give item Biggest_Bomb_Bag call Item_BombBag_Large 1
+give item Bigger_Bomb_Bag call Item_BombBag_Medium 1
+give item Bomb_Bag call Item_BombBag_Small 1
+give item Biggest_Deku-Seed_Bag call Item_BulletBag_Large 1
+give item Bigger_Deku-Seed_Bag call Item_BulletBag_Medium 1
+give item Deku-Seed_Bag call Item_BulletBag_Small 1
+give item Biggest_Deku-Nut_Bag call Item_NutBag_Large 1
+give item Bigger_Deku-Nut_Bag call Item_NutBag_Medium 1
+give item Deku-Nut_Bag call Item_NutBag_Small 1
+give item Biggest_Deku-Stick_Bag call Item_StickBag_Large 1
+give item Bigger_Deku-Stick_Bag call Item_StickBag_Medium 1
+give item Deku-Stick_Bag call Item_StickBag_Small 1
+group item Ammo_and_Refills
+give item Arrow call Item_Arrow_Normal 999
+give item Bomb call Item_Bomb 999
+give item Bombchu call Item_Bombchu 999
+give item Deku_Nut call Item_DekuNut 999
+give item Deku_Seed call Item_DekuSeed 999
+give item Deku_Stick call Item_DekuStick 999
+give item Magic_Beans call Item_MagicBean 999
+give item Business_Scrub_Seed call Item_ScrubBusinessSeed 999
+give item Recovery_Heart call Obj_Heart 1
+give item Magic_Jar call Obj_MagicJar_Small 1
+give item Large_Magic_Jar call Obj_MagicJar_Large 1
+give item Green_Rupee call Obj_Rupee_Green 1
+give item Blue_Rupee call Obj_Rupee_Blue 1
+give item Red_Rupee call Obj_Rupee_Red 1
+give item Purple_Rupee call Obj_Rupee_Purple 1
+give item Gold_Rupee call Obj_Rupee_Gold 1
+give item Token call Item_Token_Gold 999
+group item Masks_and_Trade_Items
+give item Bunny_Hood call Item_Mask_Bunny 1
+give item Gerudo_Mask call Item_Mask_Gerudo 1
+give item Goron_Mask call Item_Mask_Goron 1
+give item Keaton_Mask call Item_Mask_Keaton 1
+give item Skull_Mask call Item_Mask_Skull 1
+give item Spooky_Mask call Item_Mask_Spooky 1
+give item Mask_of_Truth call Item_Mask_Truth 1
+give item Zora_Mask call Item_Mask_Zora 1
+give item Fairy-Kid_Mask call Armor_Child_Mask_Amiibo0 1
+give item Princess_Mask call Armor_Child_Mask_Amiibo1 1
+give item Wake-Up_Cucco call Item_AlarmCucco 1
+give item Broken_Goron_Sword call Item_BrokenSword 1
+give item Biggoron_Receipt call Item_ClaimCheck 1
+give item Cojiro call Item_CojiroCucco 1
+give item Specialty_Eye_Drops call Item_EyeDrop 1
+give item Eyeball_Frog call Item_EyeballFrog 1
+give item Odd_Mushroom call Item_OddMushroom 1
+give item Odd_Poultice call Item_OddPowder 1
+give item Poacher's_Saw call Item_PoacherSaw 1
+give item Pocket_Cucco call Item_PocketCucco 1
+give item Pocket_Egg call Item_PocketEgg 1
+give item Prescription call Item_Prescription 1
+give item Weird_Egg call Item_WeirdEgg 1
+give item Zelda's_Letter call Item_ZeldaLetter 1
+group item Songs
+give item Epona's_Song call Item_Melody_EponaSong 1
+give item Bolero_of_Fire call Item_Melody_FireBolero 1
+give item Minuet_of_the_Forest call Item_Melody_ForestMinuet 1
+give item Prelude_of_Light call Item_Melody_LightPrelude 1
+give item Saria's_Song call Item_Melody_SariaSong 1
+give item Scarecrow_Song call Item_Melody_ScarecrowSong 1
+give item Nocturne_of_Shadow call Item_Melody_ShadowNocturne 1
+give item Requiem_of_Spirit call Item_Melody_SpiritRequiem 1
+give item Song_of_Storms call Item_Melody_StormSong 1
+give item Sun's_Song call Item_Melody_SunSong 1
+give item Song_of_Time call Item_Melody_TimeSong 1
+give item Serenade_of_Water call Item_Melody_WaterSerenade 1
+give item Zelda's_Lullaby call Item_Melody_ZeldaLullaby 1
+group item Story_Items
+give item Goron_Ruby call Item_Stone_Fire 1
+give item Kokiri_Emerald call Item_Stone_Forest 1
+give item Zora_Sapphire call Item_Stone_Water 1
+give item Fire_Medallion call Item_Medal_Fire 1
+give item Forest_Medallion call Item_Medal_Forest 1
+give item Light_Medallion call Item_Medal_Light 1
+give item Shadow_Medallion call Item_Medal_Shadow 1
+give item Spirit_Medallion call Item_Medal_Spirit 1
+give item Water_Medallion call Item_Medal_Water 1
+give item Fairy_Ocarina call Item_Ocarina_Fairy 1
+give item Ocarina_of_Time call Item_Ocarina_Time 1
+give item Echo_Gem call Item_AgonyStone 1
+give item Lenses_of_Truth call Item_GlassTruth 1
+give item Gerudo_Pass call Item_Token_Gerudo 1
+group item Dungeon_Items
+give item Door_Key set u8 gd:Bool:Obj_MiniGame_SmallKey 1
+group item Deku_Tree in Dungeon_Items
+give item Everything_for_Deku_Tree all
+give item Small_Key_(Deku_Tree) add i32 gd:Int:DungeonInfo.InsideTheDekuTree.SmallKeyNum 1 9
+give item Boss_Key_(Deku_Tree) set u8 gd:Bool:DungeonInfo.InsideTheDekuTree.IsGetBossKey 1
+give item Dungeon_Map_(Deku_Tree) set u8 gd:Bool:DungeonInfo.InsideTheDekuTree.IsGetMap 1
+give item Compass_(Deku_Tree) set u8 gd:Bool:DungeonInfo.InsideTheDekuTree.IsGetCompass 1
+group item Dodongo's_Cavern in Dungeon_Items
+give item Everything_for_Dodongo's_Cavern all
+give item Small_Key_(Dodongo's_Cavern) add i32 gd:Int:DungeonInfo.DodongoCavern.SmallKeyNum 1 9
+give item Boss_Key_(Dodongo's_Cavern) set u8 gd:Bool:DungeonInfo.DodongoCavern.IsGetBossKey 1
+give item Dungeon_Map_(Dodongo's_Cavern) set u8 gd:Bool:DungeonInfo.DodongoCavern.IsGetMap 1
+give item Compass_(Dodongo's_Cavern) set u8 gd:Bool:DungeonInfo.DodongoCavern.IsGetCompass 1
+group item Jabu-Jabu's_Belly in Dungeon_Items
+give item Everything_for_Jabu-Jabu's_Belly all
+give item Small_Key_(Jabu-Jabu's_Belly) add i32 gd:Int:DungeonInfo.InsideJabuJabuBelly.SmallKeyNum 1 9
+give item Boss_Key_(Jabu-Jabu's_Belly) set u8 gd:Bool:DungeonInfo.InsideJabuJabuBelly.IsGetBossKey 1
+give item Dungeon_Map_(Jabu-Jabu's_Belly) set u8 gd:Bool:DungeonInfo.InsideJabuJabuBelly.IsGetMap 1
+give item Compass_(Jabu-Jabu's_Belly) set u8 gd:Bool:DungeonInfo.InsideJabuJabuBelly.IsGetCompass 1
+group item Forest_Temple in Dungeon_Items
+give item Everything_for_Forest_Temple all
+give item Small_Key_(Forest_Temple) add i32 gd:Int:DungeonInfo.ForestTemple.SmallKeyNum 1 9
+give item Boss_Key_(Forest_Temple) set u8 gd:Bool:DungeonInfo.ForestTemple.IsGetBossKey 1
+give item Dungeon_Map_(Forest_Temple) set u8 gd:Bool:DungeonInfo.ForestTemple.IsGetMap 1
+give item Compass_(Forest_Temple) set u8 gd:Bool:DungeonInfo.ForestTemple.IsGetCompass 1
+group item Fire_Temple in Dungeon_Items
+give item Everything_for_Fire_Temple all
+give item Small_Key_(Fire_Temple) add i32 gd:Int:DungeonInfo.FireTemple.SmallKeyNum 1 9
+give item Boss_Key_(Fire_Temple) set u8 gd:Bool:DungeonInfo.FireTemple.IsGetBossKey 1
+give item Dungeon_Map_(Fire_Temple) set u8 gd:Bool:DungeonInfo.FireTemple.IsGetMap 1
+give item Compass_(Fire_Temple) set u8 gd:Bool:DungeonInfo.FireTemple.IsGetCompass 1
+group item Water_Temple in Dungeon_Items
+give item Everything_for_Water_Temple all
+give item Small_Key_(Water_Temple) add i32 gd:Int:DungeonInfo.WaterTemple.SmallKeyNum 1 9
+give item Boss_Key_(Water_Temple) set u8 gd:Bool:DungeonInfo.WaterTemple.IsGetBossKey 1
+give item Dungeon_Map_(Water_Temple) set u8 gd:Bool:DungeonInfo.WaterTemple.IsGetMap 1
+give item Compass_(Water_Temple) set u8 gd:Bool:DungeonInfo.WaterTemple.IsGetCompass 1
+group item Shadow_Temple in Dungeon_Items
+give item Everything_for_Shadow_Temple all
+give item Small_Key_(Shadow_Temple) add i32 gd:Int:DungeonInfo.ShadowTemple.SmallKeyNum 1 9
+give item Boss_Key_(Shadow_Temple) set u8 gd:Bool:DungeonInfo.ShadowTemple.IsGetBossKey 1
+give item Dungeon_Map_(Shadow_Temple) set u8 gd:Bool:DungeonInfo.ShadowTemple.IsGetMap 1
+give item Compass_(Shadow_Temple) set u8 gd:Bool:DungeonInfo.ShadowTemple.IsGetCompass 1
+group item Spirit_Temple in Dungeon_Items
+give item Everything_for_Spirit_Temple all
+give item Small_Key_(Spirit_Temple) add i32 gd:Int:DungeonInfo.SpiritTemple.SmallKeyNum 1 9
+give item Boss_Key_(Spirit_Temple) set u8 gd:Bool:DungeonInfo.SpiritTemple.IsGetBossKey 1
+give item Dungeon_Map_(Spirit_Temple) set u8 gd:Bool:DungeonInfo.SpiritTemple.IsGetMap 1
+give item Compass_(Spirit_Temple) set u8 gd:Bool:DungeonInfo.SpiritTemple.IsGetCompass 1
+group item Bottom_of_the_Well in Dungeon_Items
+give item Everything_for_Bottom_of_the_Well all
+give item Small_Key_(Bottom_of_the_Well) add i32 gd:Int:DungeonInfo.BottomOfTheWell.SmallKeyNum 1 9
+give item Boss_Key_(Bottom_of_the_Well) set u8 gd:Bool:DungeonInfo.BottomOfTheWell.IsGetBossKey 1
+give item Dungeon_Map_(Bottom_of_the_Well) set u8 gd:Bool:DungeonInfo.BottomOfTheWell.IsGetMap 1
+give item Compass_(Bottom_of_the_Well) set u8 gd:Bool:DungeonInfo.BottomOfTheWell.IsGetCompass 1
+group item Ice_Cavern in Dungeon_Items
+give item Everything_for_Ice_Cavern all
+give item Small_Key_(Ice_Cavern) add i32 gd:Int:DungeonInfo.IceCavern.SmallKeyNum 1 9
+give item Boss_Key_(Ice_Cavern) set u8 gd:Bool:DungeonInfo.IceCavern.IsGetBossKey 1
+give item Dungeon_Map_(Ice_Cavern) set u8 gd:Bool:DungeonInfo.IceCavern.IsGetMap 1
+give item Compass_(Ice_Cavern) set u8 gd:Bool:DungeonInfo.IceCavern.IsGetCompass 1
+group item Gerudo_Fortress in Dungeon_Items
+give item Everything_for_Gerudo_Fortress all
+give item Small_Key_(Gerudo_Fortress) add i32 gd:Int:DungeonInfo.GerudoFortress.SmallKeyNum 1 9
+give item Boss_Key_(Gerudo_Fortress) set u8 gd:Bool:DungeonInfo.GerudoFortress.IsGetBossKey 1
+give item Dungeon_Map_(Gerudo_Fortress) set u8 gd:Bool:DungeonInfo.GerudoFortress.IsGetMap 1
+give item Compass_(Gerudo_Fortress) set u8 gd:Bool:DungeonInfo.GerudoFortress.IsGetCompass 1
+give item Gerudo_Fortress_jail_key_1 set u8 gd:Bool:IsGet_SmallKey_GerudoFortress.SmallKey01 1
+give item Gerudo_Fortress_jail_key_2 set u8 gd:Bool:IsGet_SmallKey_GerudoFortress.SmallKey02 1
+give item Gerudo_Fortress_jail_key_3 set u8 gd:Bool:IsGet_SmallKey_GerudoFortress.SmallKey03 1
+give item Gerudo_Fortress_jail_key_4 set u8 gd:Bool:IsGet_SmallKey_GerudoFortress.SmallKey04 1
+group item Gerudo_Training_Ground in Dungeon_Items
+give item Everything_for_Gerudo_Training_Ground all
+give item Small_Key_(Gerudo_Training_Ground) add i32 gd:Int:DungeonInfo.GerudoTrainingGround.SmallKeyNum 1 9
+give item Boss_Key_(Gerudo_Training_Ground) set u8 gd:Bool:DungeonInfo.GerudoTrainingGround.IsGetBossKey 1
+give item Dungeon_Map_(Gerudo_Training_Ground) set u8 gd:Bool:DungeonInfo.GerudoTrainingGround.IsGetMap 1
+give item Compass_(Gerudo_Training_Ground) set u8 gd:Bool:DungeonInfo.GerudoTrainingGround.IsGetCompass 1
+group item Ganon's_Castle in Dungeon_Items
+give item Everything_for_Ganon's_Castle all
+give item Small_Key_(Ganon's_Castle) add i32 gd:Int:DungeonInfo.InsideGanonCastle.SmallKeyNum 1 9
+give item Boss_Key_(Ganon's_Castle) set u8 gd:Bool:DungeonInfo.InsideGanonCastle.IsGetBossKey 1
+give item Dungeon_Map_(Ganon's_Castle) set u8 gd:Bool:DungeonInfo.InsideGanonCastle.IsGetMap 1
+give item Compass_(Ganon's_Castle) set u8 gd:Bool:DungeonInfo.InsideGanonCastle.IsGetCompass 1
+group item Final_Battle_Field in Dungeon_Items
+give item Everything_for_Final_Battle_Field all
+give item Small_Key_(Final_Battle_Field) add i32 gd:Int:DungeonInfo.FinalBattleField.SmallKeyNum 1 9
+give item Boss_Key_(Final_Battle_Field) set u8 gd:Bool:DungeonInfo.FinalBattleField.IsGetBossKey 1
+give item Dungeon_Map_(Final_Battle_Field) set u8 gd:Bool:DungeonInfo.FinalBattleField.IsGetMap 1
+give item Compass_(Final_Battle_Field) set u8 gd:Bool:DungeonInfo.FinalBattleField.IsGetCompass 1

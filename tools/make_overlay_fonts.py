@@ -7,7 +7,7 @@ import io, os, sys, hashlib
 from fontTools import subset
 from fontTools.ttLib import TTFont
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join((os.path.join(HERE, 'launcher') if os.path.isdir(os.path.join(HERE, 'launcher')) else os.path.expanduser('~/Projects/gameshelf')), 'fonts')
+SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join((os.path.join(HERE, 'launcher') if os.path.isdir(os.path.join(HERE, 'launcher')) else os.path.join(os.path.dirname(HERE), 'gameshelf')), 'fonts')
 # Basic Latin + Latin-1 + Latin Extended-A/B, general punctuation, currency, arrows, a few symbols the overlay draws
 RANGES = [(0x20, 0x24F), (0x2000, 0x206F), (0x20A0, 0x20BF), (0x2190, 0x21FF), (0x2212, 0x2212), (0x2026, 0x2026), (0x25A0, 0x25FF)]
 out = ['/* Noto Sans Medium + Bold cut to the Latin range (SIL Open Font License 1.1: third_party/overlay-fonts/OFL.txt), made by',

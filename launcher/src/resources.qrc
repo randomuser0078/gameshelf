@@ -27,10 +27,12 @@
         <file alias="SavesPanel.qml">SavesPanel.qml</file>
         <file alias="ArtPanel.qml">ArtPanel.qml</file>
         <file alias="ControllerBar.qml">ControllerBar.qml</file>
+        <file alias="BatteryIcon.qml">BatteryIcon.qml</file>
         <file alias="ControllerGlyph.qml">ControllerGlyph.qml</file>
         <file alias="ControllerTest.qml">ControllerTest.qml</file>
         <file alias="ControllerShapes.js">ControllerShapes.js</file>
         <file alias="PairPanel.qml">PairPanel.qml</file>
+        <file alias="PlayersPanel.qml">PlayersPanel.qml</file>
         <file alias="TuningPanel.qml">TuningPanel.qml</file>
         <file alias="LanguagePanel.qml">LanguagePanel.qml</file>
         <file alias="CaseInsideCover.qml">CaseInsideCover.qml</file>

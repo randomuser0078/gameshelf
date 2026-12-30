@@ -14,7 +14,7 @@ import argparse, collections, os, re, sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RT = os.path.join(REPO, 'runtime')
 OUT = os.path.join(REPO, 'docs', 'DEBUG_SWITCHES.md')
-SHELF = os.path.expanduser(os.environ.get('GAMESHELF_SRC') or (os.path.join(REPO, 'launcher') if os.path.isdir(os.path.join(REPO, 'launcher')) else '~/Projects/gameshelf'))
+SHELF = os.path.expanduser(os.environ.get('GAMESHELF_SRC') or (os.path.join(REPO, 'launcher') if os.path.isdir(os.path.join(REPO, 'launcher')) else os.path.join(os.path.dirname(REPO), 'gameshelf')))
 
 # The old renderer (the console GPU's command stream emulated on OpenGL, from upstream): none of the checked games uses it
 OLD = ('gpu.c', 'gpu_3d.c', 'gpu_engines.c', 'gpu_gl.c', 'gpu_nogl.c', 'shader.c', 'shader_proc.c', 'glq', 'gl_load.c', 'edenvk', 'lsfg')

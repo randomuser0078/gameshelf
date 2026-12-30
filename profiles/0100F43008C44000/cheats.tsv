@@ -1,0 +1,996 @@
+# Pokemon Legends Z-A (2.0.2): cheats (runtime/cheats.c has the format; findings in research/cheats/notes.md).
+build main B1F12FD9
+
+# Every wild Pokemon that appears from now on is the chosen one (those already standing in the world stay as they are).
+# The game keeps its encounter table as 2,768 records of 0xE0 bytes: species (devNo) u16 at +0x48, form i32 at +0x64, the
+# name through +0x40. Only the wild entries (ect_...) are written; bosses (ect_boss, btl_ect_boss), story, gift and trade
+# entries keep their own. Levels, moves, shiny and alpha chances stay the entry's. Off puts the game's values back.
+# The list: every species the game itself places in the world (364, from its own records), names from its English name
+# table. A pick's value = species + form * 65536; the form is 0 where the game has one, else the lowest it uses.
+section World
+cheat wild pick Spawn_Wild_Pokemon
+records wild main+47e9e40>30>150>58 e0 main+3d79cd0 40 11 ect_ !ect_boss
+recset  wild u16 48 pick:lo16
+recset  wild i32 64 pick:hi16
+# Shiny: the same records' `rare` word (u32 at +0x68): 0x3FFFFFFF on every normal wild entry, 0x1FFFFFFF on bosses / gifts (never),
+# 0x2FFFFFFF on the one quest entry that is always shiny. Seen 12-23 (za/more/shiny1): with it every fresh wild spawn is shiny.
+cheat shiny toggle Shiny_Wild_Pokemon
+records shiny main+47e9e40>30>150>58 e0 main+3d79cd0 40 11 ect_ !ect_boss
+recset  shiny u32 68 805306367
+# The game keeps every shiny Pokemon that has appeared (up to 10): it holds them in the world and writes them into the save, so the ones this
+# cheat made stayed after it went off (user 12-25: shiny Groudon and Rayquaza with both rows off). The list the game works from: owner
+# [[main+47ea1a0]+228] (class main+3d7c288), vector at +378 (entry 0x28, first word = the spawn point's name hash), lock byte at +372.
+# Off (after it was on): the whole list is emptied, so one switch lets every shiny go, also older ones (user 12-25) (research/cheats/notes.md 12-25, za/stash).
+kept    shiny main+47ea1a0>228>0 main+3d7c288 378 28 372 every
+
+# Balls: the bag is one list of 3,000 items by item number, 16 bytes each: i32 pouch (-1 = not held, 1 = Poke Balls),
+# u32 count, u32 flags (13 = not held, 9 = held and new, 8 = held). Found from main+610a710 (the save data's objects):
+
+# Money: u32 at [[main+610a710]+38]+40. Held at the most the game shows (user, 12-23: give the cap and freeze it).
+# Catch: the game's own switch flag_capture_force_success (name hash f2df9de07f08b082) in its flag map (object main+610df00, buckets at
+# +0x48): the capture code reads it after its own roll (main+601f74) and a ball that lands is a catch. Seen 12-23 (za/more/flag0, flag1):
+# a full-health Mewtwo, plain Poke Ball: breaks out twice without it, "Registered!" on the first throw with it.
+# EXP and move cooldowns: numbers of the game's battle settings (battle_misc, the object at [main+610f498], loaded from the game files at
+# every start, not in the save; za/more/plan2.md): +154 = 0.6 the EXP share for an ordinary wild Pokemon, +158 = 0.4 a second one (catch);
+# cooldown = max(the move's time - stat over +144 (25) / 100 x +148 (3 s), +150 (3 s)).
+# Weak wild Pokemon: the level range of every ordinary wild encounter record (u16 +4a lowest, +4c highest) becomes 1 to 1; fresh spawns
+# only, bosses are left alone. They go down in one or two hits; they also give little EXP (use the EXP row) and are caught at level 1.
+cheat weak toggle Weak_Wild_Pokemon_(Lv._1)
+records weak main+47e9e40>30>150>58 e0 main+3d79cd0 40 11 ect_ !ect_boss
+recset  weak u16 4a 1
+recset  weak u16 4c 1
+cheat exp pick EXP_Multiplier
+# a short list: the row steps through it (select or right = next, left = back; after the last one it is Off again)
+pick exp 2 2x
+pick exp 5 5x
+pick exp 10 10x
+pick exp 20 20x
+pick exp 50 50x
+pick exp 100 100x
+value exp f32 main+610f498>154 times pick range 0.59 0.61
+value exp f32 main+610f498>158 times pick range 0.39 0.41
+cheat cooldown toggle No_Move_Cooldowns
+value cooldown f32 main+610f498>150 times 0      range 2.9 3.1
+value cooldown f32 main+610f498>148 times 100000 range 2.9 3.1
+value cooldown f32 main+610f498>144 times 0      range 24 26
+cheat catch toggle Always_Catch
+# 12-24: the catch judge's own read of that switch is answered at the code site (patches-cheats.tsv, tap main+601fa0): the switch,
+# which the game keeps in its SAVE, is no longer written. `unflag` takes back the 1 an earlier build left in a save.
+site  catch  main 601fa0 set w22 1
+value catch u8 map:main+610df48:f2df9de07f08b082 unflag
+section Money_and_items
+cheat money toggle Infinite_Money
+value money u32 main+610a710>38>40 hold 9999999 range 0 9999999
+# the lists of the Spawn Wild Pokemon page and each Pokemon's types: written by research/cheats/za/types/gen_types.py from the game's own
+# species table. pick <id> <value> <Name> <shown beside the name> <its lists>
+pickgroup wild Bug
+pickgroup wild Dark
+pickgroup wild Dragon
+pickgroup wild Electric
+pickgroup wild Fairy
+pickgroup wild Fighting
+pickgroup wild Fire
+pickgroup wild Flying
+pickgroup wild Ghost
+pickgroup wild Grass
+pickgroup wild Ground
+pickgroup wild Ice
+pickgroup wild Normal
+pickgroup wild Poison
+pickgroup wild Psychic
+pickgroup wild Rock
+pickgroup wild Steel
+pickgroup wild Water
+pickgroup wild Legendaries
+pick wild 460 Abomasnow Grass_/_Ice Grass,Ice
+pick wild 63 Abra Psychic Psychic
+pick wild 359 Absol Dark Dark
+pick wild 681 Aegislash Steel_/_Ghost Steel,Ghost
+pick wild 142 Aerodactyl Rock_/_Flying Rock,Flying
+pick wild 306 Aggron Steel_/_Rock Steel,Rock
+pick wild 65 Alakazam Psychic Psychic
+pick wild 334 Altaria Dragon_/_Flying Dragon,Flying
+pick wild 698 Amaura Rock_/_Ice Rock,Ice
+pick wild 591 Amoonguss Grass_/_Poison Grass,Poison
+pick wild 181 Ampharos Electric Electric
+pick wild 1010 Annihilape Fighting_/_Ghost Fighting,Ghost
+pick wild 24 Arbok Poison Poison
+pick wild 950 Arctibax Dragon_/_Ice Dragon,Ice
+pick wild 168 Ariados Bug_/_Poison Bug,Poison
+pick wild 1004 Armarouge Fire_/_Psychic Fire,Psychic
+pick wild 683 Aromatisse Fairy Fairy
+pick wild 304 Aron Steel_/_Rock Steel,Rock
+pick wild 531 Audino Normal Normal
+pick wild 699 Aurorus Rock_/_Ice Rock,Ice
+pick wild 713 Avalugg Ice Ice
+pick wild 371 Bagon Dragon Dragon
+pick wild 354 Banette Ghost Ghost
+pick wild 689 Barbaracle Rock_/_Water Rock,Water
+pick wild 951 Baxcalibur Dragon_/_Ice Dragon,Ice
+pick wild 153 Bayleef Grass Grass
+pick wild 15 Beedrill Bug_/_Poison Bug,Poison
+pick wild 374 Beldum Steel_/_Psychic Steel,Psychic
+pick wild 69 Bellsprout Grass_/_Poison Grass,Poison
+pick wild 712 Bergmite Ice Ice
+pick wild 688 Binacle Rock_/_Water Rock,Water
+pick wild 9 Blastoise Water Water
+pick wild 257 Blaziken Fire_/_Fighting Fire,Fighting
+pick wild 654 Braixen Fire Fire
+pick wild 406 Budew Grass_/_Poison Grass,Poison
+pick wild 1 Bulbasaur Grass_/_Poison Grass,Poison
+pick wild 427 Buneary Normal Normal
+pick wild 659 Bunnelby Normal Normal
+pick wild 323 Camerupt Fire_/_Ground Fire,Ground
+pick wild 938 Capsakid Grass Grass
+pick wild 703 Carbink Rock_/_Fairy Rock,Fairy
+pick wild 318 Carvanha Water_/_Dark Water,Dark
+pick wild 1005 Ceruledge Fire_/_Ghost Fire,Ghost
+pick wild 609 Chandelure Ghost_/_Fire Ghost,Fire
+pick wild 1003 Charcadet Fire Fire
+pick wild 6 Charizard Fire_/_Flying Fire,Flying
+pick wild 4 Charmander Fire Fire
+pick wild 5 Charmeleon Fire Fire
+pick wild 652 Chesnaught Grass_/_Fighting Grass,Fighting
+pick wild 650 Chespin Grass Grass
+pick wild 152 Chikorita Grass Grass
+pick wild 358 Chimecho Psychic Psychic
+pick wild 433 Chingling Psychic Psychic
+pick wild 692 Clauncher Water Water
+pick wild 693 Clawitzer Water Water
+pick wild 36 Clefable Fairy Fairy
+pick wild 35 Clefairy Fairy Fairy
+pick wild 173 Cleffa Fairy Fairy
+pick wild 852 Clobbopus Fighting Fighting
+pick wild 638 Cobalion Steel_/_Fighting Steel,Fighting,Legendaries
+pick wild 563 Cofagrigus Ghost Ghost
+pick wild 256 Combusken Fire_/_Fighting Fire,Fighting
+pick wild 823 Corviknight Flying_/_Steel Flying,Steel
+pick wild 822 Corvisquire Flying Flying
+pick wild 740 Crabominable Fighting_/_Ice Fighting,Ice
+pick wild 739 Crabrawler Fighting Fighting
+pick wild 169 Crobat Poison_/_Flying Poison,Flying
+pick wild 159 Croconaw Water Water
+pick wild 615 Cryogonal Ice Ice
+pick wild 104 Cubone Ground Ground
+pick wild 953 Cyclizar Dragon_/_Normal Dragon,Normal
+pick wild 971 Dachsbun Fairy Fairy
+pick wild 491 Darkrai Dark Dark,Legendaries
+pick wild 702 Dedenne Electric_/_Fairy Electric,Fairy
+pick wild 225 Delibird Ice_/_Flying Ice,Flying
+pick wild 655 Delphox Fire_/_Psychic Fire,Psychic
+pick wild 719 Diancie Rock_/_Fairy Rock,Fairy,Legendaries
+pick wild 660 Diggersby Normal_/_Ground Normal,Ground
+pick wild 931 Dondozo Water Water
+pick wild 680 Doublade Steel_/_Ghost Steel,Ghost
+pick wild 691 Dragalge Poison_/_Dragon Poison,Dragon
+pick wild 148 Dragonair Dragon Dragon
+pick wild 149 Dragonite Dragon_/_Flying Dragon,Flying
+pick wild 780 Drampa Normal_/_Dragon Normal,Dragon
+pick wild 147 Dratini Dragon Dragon
+pick wild 529 Drilbur Ground Ground
+pick wild 603 Eelektrik Electric Electric
+pick wild 604 Eelektross Electric Electric
+pick wild 133 Eevee Normal Normal
+pick wild 23 Ekans Poison Poison
+pick wild 309 Electrike Electric Electric
+pick wild 500 Emboar Fire_/_Fighting Fire,Fighting
+pick wild 587 Emolga Electric_/_Flying Electric,Flying
+pick wild 196 Espeon Psychic Psychic
+pick wild 677 Espurr Psychic Psychic
+pick wild 530 Excadrill Ground_/_Steel Ground,Steel
+pick wild 870 Falinks Fighting Fighting
+pick wild 83 Farfetch’d Normal_/_Flying Normal,Flying
+pick wild 349 Feebas Water Water
+pick wild 653 Fennekin Fire Fire
+pick wild 160 Feraligatr Water Water
+pick wild 970 Fidough Fairy Fairy
+pick wild 180 Flaaffy Electric Electric
+pick wild 669 Flabébé Fairy Fairy
+pick wild 961 Flamigo Flying_/_Fighting Flying,Fighting
+pick wild 136 Flareon Fire Fire
+pick wild 662 Fletchinder Fire_/_Flying Fire,Flying
+pick wild 661 Fletchling Normal_/_Flying Normal,Flying
+pick wild 670 Floette Fairy Fairy
+pick wild 671 Florges Fairy Fairy
+pick wild 590 Foongus Grass_/_Poison Grass,Poison
+pick wild 949 Frigibax Dragon_/_Ice Dragon,Ice
+pick wild 656 Froakie Water Water
+pick wild 657 Frogadier Water Water
+pick wild 478 Froslass Ice_/_Ghost Ice,Ghost
+pick wild 676 Furfrou Normal Normal
+pick wild 444 Gabite Dragon_/_Ground Dragon,Ground
+pick wild 475 Gallade Psychic_/_Fighting Psychic,Fighting
+pick wild 569 Garbodor Poison Poison
+pick wild 445 Garchomp Dragon_/_Ground Dragon,Ground
+pick wild 282 Gardevoir Psychic_/_Fairy Psychic,Fairy
+pick wild 965 Garganacl Rock Rock
+pick wild 92 Gastly Ghost_/_Poison Ghost,Poison
+pick wild 649 Genesect Bug_/_Steel Bug,Steel,Legendaries
+pick wild 94 Gengar Ghost_/_Poison Ghost,Poison
+pick wild 977 Gholdengo Steel_/_Ghost Steel,Ghost
+pick wild 443 Gible Dragon_/_Ground Dragon,Ground
+pick wild 976 Gimmighoul Ghost Ghost
+pick wild 471 Glaceon Ice Ice
+pick wild 362 Glalie Ice Ice
+pick wild 966 Glimmet Rock_/_Poison Rock,Poison
+pick wild 967 Glimmora Rock_/_Poison Rock,Poison
+pick wild 673 Gogoat Grass Grass
+pick wild 42 Golbat Poison_/_Flying Poison,Flying
+pick wild 622 Golett Ground_/_Ghost Ground,Ghost
+pick wild 768 Golisopod Bug_/_Water Bug,Water
+pick wild 623 Golurk Ground_/_Ghost Ground,Ghost
+pick wild 706 Goodra Dragon Dragon
+pick wild 704 Goomy Dragon Dragon
+pick wild 711 Gourgeist Ghost_/_Grass Ghost,Grass
+pick wild 969 Grafaiai Poison_/_Normal Poison,Normal
+pick wild 853 Grapploct Fighting Fighting
+pick wild 924 Greavard Ghost Ghost
+pick wild 658 Greninja Water_/_Dark Water,Dark
+pick wild 383 Groudon Ground Ground,Legendaries
+pick wild 253 Grovyle Grass Grass
+pick wild 326 Grumpig Psychic Psychic
+pick wild 316 Gulpin Poison Poison
+pick wild 130 Gyarados Water_/_Flying Water,Flying
+pick wild 93 Haunter Ghost_/_Poison Ghost,Poison
+pick wild 701 Hawlucha Fighting_/_Flying Fighting,Flying
+pick wild 485 Heatran Fire_/_Steel Fire,Steel,Legendaries
+pick wild 695 Heliolisk Electric_/_Normal Electric,Normal
+pick wild 694 Helioptile Electric_/_Normal Electric,Normal
+pick wild 214 Heracross Bug_/_Fighting Bug,Fighting
+pick wild 449 Hippopotas Ground Ground
+pick wild 450 Hippowdon Ground Ground
+pick wild 679 Honedge Steel_/_Ghost Steel,Ghost
+pick wild 720 Hoopa Psychic_/_Ghost Psychic,Ghost,Legendaries
+pick wild 229 Houndoom Dark_/_Fire Dark,Fire
+pick wild 228 Houndour Dark_/_Fire Dark,Fire
+pick wild 925 Houndstone Ghost Ghost
+pick wild 174 Igglybuff Normal_/_Fairy Normal,Fairy
+pick wild 876 Indeedee Psychic_/_Normal Psychic,Normal
+pick wild 686 Inkay Dark_/_Psychic Dark,Psychic
+pick wild 2 Ivysaur Grass_/_Poison Grass,Poison
+pick wild 39 Jigglypuff Normal_/_Fairy Normal,Fairy
+pick wild 135 Jolteon Electric Electric
+pick wild 64 Kadabra Psychic Psychic
+pick wild 14 Kakuna Bug_/_Poison Bug,Poison
+pick wild 115 Kangaskhan Normal Normal
+pick wild 352 Kecleon Normal Normal
+pick wild 647 Keldeo Water_/_Fighting Water,Fighting,Legendaries
+pick wild 281 Kirlia Psychic_/_Fairy Psychic,Fairy
+pick wild 900 Kleavor Bug_/_Rock Bug,Rock
+pick wild 707 Klefki Steel_/_Fairy Steel,Fairy
+pick wild 552 Krokorok Ground_/_Dark Ground,Dark
+pick wild 553 Krookodile Ground_/_Dark Ground,Dark
+pick wild 382 Kyogre Water Water,Legendaries
+pick wild 305 Lairon Steel_/_Rock Steel,Rock
+pick wild 608 Lampent Ghost_/_Fire Ghost,Fire
+pick wild 246 Larvitar Rock_/_Ground Rock,Ground
+pick wild 380 Latias Dragon_/_Psychic Dragon,Psychic,Legendaries
+pick wild 381 Latios Dragon_/_Psychic Dragon,Psychic,Legendaries
+pick wild 470 Leafeon Grass Grass
+pick wild 510 Liepard Dark Dark
+pick wild 667 Litleo Fire_/_Normal Fire,Normal
+pick wild 607 Litwick Ghost_/_Fire Ghost,Fire
+pick wild 428 Lopunny Normal Normal
+pick wild 448 Lucario Fighting_/_Steel Fighting,Steel
+pick wild 973 Mabosstiff Dark Dark
+pick wild 68 Machamp Fighting Fighting
+pick wild 67 Machoke Fighting Fighting
+pick wild 66 Machop Fighting Fighting
+pick wild 801 Magearna Steel_/_Fairy Steel,Fairy,Legendaries
+pick wild 129 Magikarp Water Water
+pick wild 687 Malamar Dark_/_Psychic Dark,Psychic
+pick wild 310 Manectric Electric Electric
+pick wild 56 Mankey Fighting Fighting
+pick wild 179 Mareep Electric Electric
+pick wild 105 Marowak Ground Ground
+pick wild 802 Marshadow Fighting_/_Ghost Fighting,Ghost,Legendaries
+pick wild 259 Marshtomp Water_/_Ground Water,Ground
+pick wild 972 Maschiff Dark Dark
+pick wild 303 Mawile Steel_/_Fairy Steel,Fairy
+pick wild 308 Medicham Fighting_/_Psychic Fighting,Psychic
+pick wild 307 Meditite Fighting_/_Psychic Fighting,Psychic
+pick wild 154 Meganium Grass Grass
+pick wild 809 Melmetal Steel Steel,Legendaries
+pick wild 648 Meloetta Normal_/_Psychic Normal,Psychic,Legendaries
+pick wild 808 Meltan Steel Steel,Legendaries
+pick wild 678 Meowstic Psychic Psychic
+pick wild 52 Meowth Normal Normal
+pick wild 376 Metagross Steel_/_Psychic Steel,Psychic
+pick wild 375 Metang Steel_/_Psychic Steel,Psychic
+pick wild 150 Mewtwo Psychic Psychic,Legendaries
+pick wild 350 Milotic Water Water
+pick wild 439 Mime_Jr. Psychic_/_Fairy Psychic,Fairy
+pick wild 778 Mimikyu Ghost_/_Fairy Ghost,Fairy
+pick wild 877 Morpeko Electric_/_Dark Electric,Dark
+pick wild 122 Mr._Mime Psychic_/_Fairy Psychic,Fairy
+pick wild 866 Mr._Rime Ice_/_Psychic Ice,Psychic
+pick wild 258 Mudkip Water Water
+pick wild 517 Munna Psychic Psychic
+pick wild 518 Musharna Psychic Psychic
+pick wild 963 Nacli Rock Rock
+pick wild 964 Naclstack Rock Rock
+pick wild 827 Nickit Dark Dark
+pick wild 714 Noibat Flying_/_Dragon Flying,Dragon
+pick wild 715 Noivern Flying_/_Dragon Flying,Dragon
+pick wild 322 Numel Fire_/_Ground Fire,Ground
+pick wild 95 Onix Rock_/_Ground Rock,Ground
+pick wild 904 Overqwil Dark_/_Poison Dark,Poison
+pick wild 770 Palossand Ghost_/_Ground Ghost,Ground
+pick wild 674 Pancham Fighting Fighting
+pick wild 675 Pangoro Fighting_/_Dark Fighting,Dark
+pick wild 515 Panpour Water Water
+pick wild 511 Pansage Grass Grass
+pick wild 513 Pansear Fire Fire
+pick wild 504 Patrat Normal Normal
+pick wild 863 Perrserker Steel Steel
+pick wild 53 Persian Normal Normal
+pick wild 708 Phantump Ghost_/_Grass Ghost,Grass
+pick wild 172 Pichu Electric Electric
+pick wild 18 Pidgeot Normal_/_Flying Normal,Flying
+pick wild 17 Pidgeotto Normal_/_Flying Normal,Flying
+pick wild 16 Pidgey Normal_/_Flying Normal,Flying
+pick wild 499 Pignite Fire_/_Fighting Fire,Fighting
+pick wild 25 Pikachu Electric Electric
+pick wild 127 Pinsir Bug Bug
+pick wild 137 Porygon Normal Normal
+pick wild 474 Porygon-Z Normal Normal
+pick wild 233 Porygon2 Normal Normal
+pick wild 57 Primeape Fighting Fighting
+pick wild 710 Pumpkaboo Ghost_/_Grass Ghost,Grass
+pick wild 247 Pupitar Rock_/_Ground Rock,Ground
+pick wild 509 Purrloin Dark Dark
+pick wild 668 Pyroar Fire_/_Normal Fire,Normal
+pick wild 651 Quilladin Grass Grass
+pick wild 211 Qwilfish Water_/_Poison Water,Poison
+pick wild 26 Raichu Electric Electric
+pick wild 280 Ralts Psychic_/_Fairy Psychic,Fairy
+pick wild 384 Rayquaza Dragon_/_Flying Dragon,Flying,Legendaries
+pick wild 447 Riolu Fighting Fighting
+pick wild 821 Rookidee Flying Flying
+pick wild 315 Roselia Grass_/_Poison Grass,Poison
+pick wild 407 Roserade Grass_/_Poison Grass,Poison
+pick wild 479 Rotom Electric_/_Ghost Electric,Ghost
+pick wild 867 Runerigus Ground_/_Ghost Ground,Ghost
+pick wild 302 Sableye Dark_/_Ghost Dark,Ghost
+pick wild 373 Salamence Dragon_/_Flying Dragon,Flying
+pick wild 551 Sandile Ground_/_Dark Ground,Dark
+pick wild 769 Sandygast Ghost_/_Ground Ghost,Ground
+pick wild 539 Sawk Fighting Fighting
+pick wild 262808 Scatterbug Bug Bug
+pick wild 254 Sceptile Grass Grass
+pick wild 212 Scizor Bug_/_Steel Bug,Steel
+pick wild 545 Scolipede Bug_/_Poison Bug,Poison
+pick wild 939 Scovillain Grass_/_Fire Grass,Fire
+pick wild 560 Scrafty Dark_/_Fighting Dark,Fighting
+pick wild 559 Scraggy Dark_/_Fighting Dark,Fighting
+pick wild 123 Scyther Bug_/_Flying Bug,Flying
+pick wild 336 Seviper Poison Poison
+pick wild 319 Sharpedo Water_/_Dark Water,Dark
+pick wild 372 Shelgon Dragon Dragon
+pick wild 968 Shroodle Poison_/_Normal Poison,Normal
+pick wild 353 Shuppet Ghost Ghost
+pick wild 516 Simipour Water Water
+pick wild 512 Simisage Grass Grass
+pick wild 514 Simisear Fire Fire
+pick wild 865 Sirfetch’d Fighting Fighting
+pick wild 227 Skarmory Steel_/_Flying Steel,Flying
+pick wild 672 Skiddo Grass Grass
+pick wild 690 Skrelp Poison_/_Water Poison,Water
+pick wild 705 Sliggoo Dragon Dragon
+pick wild 80 Slowbro Water_/_Psychic Water,Psychic
+pick wild 199 Slowking Water_/_Psychic Water,Psychic
+pick wild 79 Slowpoke Water_/_Psychic Water,Psychic
+pick wild 685 Slurpuff Fairy Fairy
+pick wild 361 Snorunt Ice Ice
+pick wild 459 Snover Grass_/_Ice Grass,Ice
+pick wild 665 Spewpa Bug Bug
+pick wild 167 Spinarak Bug_/_Poison Bug,Poison
+pick wild 325 Spoink Psychic Psychic
+pick wild 682 Spritzee Fairy Fairy
+pick wild 960 Squawkabilly Normal_/_Flying Normal,Flying
+pick wild 7 Squirtle Water Water
+pick wild 398 Staraptor Normal_/_Flying Normal,Flying
+pick wild 397 Staravia Normal_/_Flying Normal,Flying
+pick wild 396 Starly Normal_/_Flying Normal,Flying
+pick wild 121 Starmie Water_/_Psychic Water,Psychic
+pick wild 120 Staryu Water Water
+pick wild 208 Steelix Steel_/_Ground Steel,Ground
+pick wild 618 Stunfisk Ground_/_Electric Ground,Electric
+pick wild 333 Swablu Normal_/_Flying Normal,Flying
+pick wild 317 Swalot Poison Poison
+pick wild 260 Swampert Water_/_Ground Water,Ground
+pick wild 684 Swirlix Fairy Fairy
+pick wild 700 Sylveon Fairy Fairy
+pick wild 663 Talonflame Fire_/_Flying Fire,Flying
+pick wild 952 Tatsugiri Dragon_/_Water Dragon,Water
+pick wild 498 Tepig Fire Fire
+pick wild 639 Terrakion Rock_/_Fighting Rock,Fighting,Legendaries
+pick wild 828 Thievul Dark Dark
+pick wild 538 Throh Fighting Fighting
+pick wild 1000 Tinkatink Fairy_/_Steel Fairy,Steel
+pick wild 1002 Tinkaton Fairy_/_Steel Fairy,Steel
+pick wild 1001 Tinkatuff Fairy_/_Steel Fairy,Steel
+pick wild 255 Torchic Fire Fire
+pick wild 158 Totodile Water Water
+pick wild 848 Toxel Electric_/_Poison Electric,Poison
+pick wild 849 Toxtricity Electric_/_Poison Electric,Poison
+pick wild 252 Treecko Grass Grass
+pick wild 709 Trevenant Ghost_/_Grass Ghost,Grass
+pick wild 568 Trubbish Poison Poison
+pick wild 602 Tynamo Electric Electric
+pick wild 248 Tyranitar Rock_/_Dark Rock,Dark
+pick wild 697 Tyrantrum Rock_/_Dragon Rock,Dragon
+pick wild 696 Tyrunt Rock_/_Dragon Rock,Dragon
+pick wild 197 Umbreon Dark Dark
+pick wild 583 Vanillish Ice Ice
+pick wild 582 Vanillite Ice Ice
+pick wild 584 Vanilluxe Ice Ice
+pick wild 134 Vaporeon Water Water
+pick wild 543 Venipede Bug_/_Poison Bug,Poison
+pick wild 3 Venusaur Grass_/_Poison Grass,Poison
+pick wild 71 Victreebel Grass_/_Poison Grass,Poison
+pick wild 640 Virizion Grass_/_Fighting Grass,Fighting,Legendaries
+pick wild 262810 Vivillon Bug_/_Flying Bug,Flying
+pick wild 721 Volcanion Fire_/_Water Fire,Water,Legendaries
+pick wild 8 Wartortle Water Water
+pick wild 505 Watchog Normal Normal
+pick wild 13 Weedle Bug_/_Poison Bug,Poison
+pick wild 70 Weepinbell Grass_/_Poison Grass,Poison
+pick wild 544 Whirlipede Bug_/_Poison Bug,Poison
+pick wild 40 Wigglytuff Normal_/_Fairy Normal,Fairy
+pick wild 767 Wimpod Bug_/_Water Bug,Water
+pick wild 716 Xerneas Fairy Fairy,Legendaries
+pick wild 562 Yamask Ghost Ghost
+pick wild 717 Yveltal Dark_/_Flying Dark,Flying,Legendaries
+pick wild 335 Zangoose Normal Normal
+pick wild 807 Zeraora Electric Electric,Legendaries
+pick wild 41 Zubat Poison_/_Flying Poison,Flying
+pick wild 718 Zygarde Dragon_/_Ground Dragon,Ground,Legendaries
+
+# ---- Get Item (written by research/cheats/getitem/gen_tables.py from getitem/za/items.tsv)
+# bag <item number> <pocket> <count>: the bag entry is written and the pocket's tab opened (runtime/cheats.c give_bag); count = the
+# item's own most. "(story)" = the game hands these out and takes them back at fixed points: getting one early may confuse a quest.
+cheat item give Get_Item
+group item Medicines
+give item Antidote bag 18 0 999
+give item Awakening bag 21 0 999
+give item Burn_Heal bag 19 0 999
+give item Canari_Bread bag 2684 0 999
+give item Fresh_Water bag 30 0 999
+give item Full_Heal bag 27 0 999
+give item Full_Restore bag 23 0 999
+give item Hyper_Potion bag 25 0 999
+give item Ice_Heal bag 20 0 999
+give item Lemonade bag 32 0 999
+give item Lumiose_Galette bag 708 0 999
+give item Max_Potion bag 24 0 999
+give item Max_Revive bag 29 0 999
+give item Moomoo_Milk bag 33 0 999
+give item Paralyze_Heal bag 22 0 999
+give item Potion bag 17 0 999
+give item Revive bag 28 0 999
+give item Soda_Pop bag 31 0 999
+give item Super_Potion bag 26 0 999
+group item Poke_Balls
+give item Beast_Ball bag 851 1 999
+give item Cherish_Ball bag 16 1 999
+give item Dive_Ball bag 7 1 999
+give item Dream_Ball bag 576 1 999
+give item Dusk_Ball bag 13 1 999
+give item Fast_Ball bag 492 1 999
+give item Friend_Ball bag 497 1 999
+give item Great_Ball bag 3 1 999
+give item Heal_Ball bag 14 1 999
+give item Heavy_Ball bag 495 1 999
+give item Level_Ball bag 493 1 999
+give item Love_Ball bag 496 1 999
+give item Lure_Ball bag 494 1 999
+give item Luxury_Ball bag 11 1 999
+give item Master_Ball bag 1 1 999
+give item Moon_Ball bag 498 1 999
+give item Nest_Ball bag 8 1 999
+give item Net_Ball bag 6 1 999
+give item Poké_Ball bag 4 1 999
+give item Premier_Ball bag 12 1 999
+give item Quick_Ball bag 15 1 999
+give item Repeat_Ball bag 9 1 999
+give item Safari_Ball bag 5 1 999
+give item Sport_Ball bag 499 1 999
+give item Timer_Ball bag 10 1 999
+give item Ultra_Ball bag 2 1 999
+group item Other_Items
+give item Adamant_Mint bag 1232 2 999
+give item Assault_Vest bag 640 2 999
+give item Auspicious_Armor bag 2344 2 999
+give item Big_Root bag 296 2 999
+give item Black_Augurite bag 1691 2 999
+give item Black_Belt bag 241 2 999
+give item Black_Glasses bag 240 2 999
+give item Blue_Orb bag 535 2 999
+give item Bold_Mint bag 1235 2 999
+give item Bottle_Cap bag 795 2 999
+give item Brave_Mint bag 1234 2 999
+give item Burn_Drive bag 118 2 999
+give item Calcium bag 49 2 999
+give item Calm_Mint bag 1243 2 999
+give item Carbos bag 48 2 999
+give item Careful_Mint bag 1245 2 999
+give item Charcoal bag 249 2 999
+give item Chill_Drive bag 119 2 999
+give item Clever_Feather bag 569 2 999
+give item Colorful_Screw bag 2619 2 999
+give item Dawn_Stone bag 109 2 999
+give item Douse_Drive bag 116 2 999
+give item Dragon_Fang bag 250 2 999
+give item Dubious_Disc bag 324 2 999
+give item Dusk_Stone bag 108 2 999
+give item Eviolite bag 538 2 999
+give item Exp._Candy_L bag 1127 2 999
+give item Exp._Candy_M bag 1126 2 999
+give item Exp._Candy_S bag 1125 2 999
+give item Exp._Candy_XL bag 1128 2 999
+give item Exp._Candy_XS bag 1124 2 999
+give item Expert_Belt bag 268 2 999
+give item Fairy_Feather bag 2401 2 999
+give item Fire_Stone bag 82 2 999
+give item Focus_Band bag 230 2 999
+give item Focus_Sash bag 275 2 999
+give item Galarica_Cuff bag 1582 2 999
+give item Galarica_Wreath bag 1592 2 999
+give item Genius_Feather bag 568 2 999
+give item Gentle_Mint bag 1244 2 999
+give item Gimmighoul_Coin bag 2137 2 999
+give item Gold_Bottle_Cap bag 796 2 999
+give item Hard_Stone bag 238 2 999
+give item Hasty_Mint bag 1248 2 999
+give item Health_Feather bag 565 2 999
+give item HP_Up bag 45 2 999
+give item Ice_Stone bag 849 2 999
+give item Impish_Mint bag 1236 2 999
+give item Iron bag 47 2 999
+give item Jaw_Fossil bag 710 2 999
+give item Jolly_Mint bag 1249 2 999
+give item King’s_Rock bag 221 2 999
+give item Lax_Mint bag 1237 2 999
+give item Leaf_Stone bag 85 2 999
+give item Leek bag 259 2 999
+give item Leftovers bag 234 2 999
+give item Life_Orb bag 270 2 999
+give item Light_Ball bag 236 2 999
+give item Lonely_Mint bag 1231 2 999
+give item Lucky_Egg bag 231 2 999
+give item Magnet bag 242 2 999
+give item Malicious_Armor bag 1861 2 999
+give item Mega_Shard bag 2618 2 9999
+give item Metal_Coat bag 233 2 999
+give item Mild_Mint bag 1240 2 999
+give item Miracle_Seed bag 239 2 999
+give item Modest_Mint bag 1239 2 999
+give item Moon_Stone bag 81 2 999
+give item Muscle_Band bag 266 2 999
+give item Muscle_Feather bag 566 2 999
+give item Mystic_Water bag 243 2 999
+give item Naive_Mint bag 1250 2 999
+give item Naughty_Mint bag 1233 2 999
+give item Never-Melt_Ice bag 246 2 999
+give item Normal_Gem bag 564 2 999
+give item Old_Amber bag 103 2 999
+give item Poison_Barb bag 245 2 999
+give item Power_Anklet bag 293 2 999
+give item Power_Band bag 292 2 999
+give item Power_Belt bag 290 2 999
+give item Power_Bracer bag 289 2 999
+give item Power_Lens bag 291 2 999
+give item Power_Weight bag 294 2 999
+give item Prism_Scale bag 537 2 999
+give item Protein bag 46 2 999
+give item Quick_Claw bag 217 2 999
+give item Quiet_Mint bag 1242 2 999
+give item Rare_Candy bag 50 2 999
+give item Rash_Mint bag 1241 2 999
+give item Red_Orb bag 534 2 999
+give item Relaxed_Mint bag 1238 2 999
+give item Resist_Feather bag 567 2 999
+give item Rocky_Helmet bag 540 2 999
+give item Sachet bag 647 2 999
+give item Sail_Fossil bag 711 2 999
+give item Sassy_Mint bag 1246 2 999
+give item Scope_Lens bag 232 2 999
+give item Seed_of_Mastery bag 2558 2 999
+give item Serious_Mint bag 1251 2 999
+give item Sharp_Beak bag 244 2 999
+give item Shell_Bell bag 253 2 999
+give item Shiny_Stone bag 107 2 999
+give item Shock_Drive bag 117 2 999
+give item Silk_Scarf bag 251 2 999
+give item Silver_Powder bag 222 2 999
+give item Soft_Sand bag 237 2 999
+give item Soothe_Bell bag 218 2 999
+give item Spell_Tag bag 247 2 999
+give item Sun_Stone bag 80 2 999
+give item Swift_Feather bag 570 2 999
+give item Thick_Club bag 258 2 999
+give item Thunder_Stone bag 83 2 999
+give item Timid_Mint bag 1247 2 999
+give item Twisted_Spoon bag 248 2 999
+give item Upgrade bag 252 2 999
+give item Water_Stone bag 84 2 999
+give item Weakness_Policy bag 639 2 999
+give item Whipped_Dream bag 646 2 999
+give item White_Herb bag 214 2 999
+give item Wise_Glasses bag 267 2 999
+give item Zinc bag 52 2 999
+group item Treasures
+give item Big_Nugget bag 581 3 999
+give item Big_Pearl bag 89 3 999
+give item Nugget bag 92 3 999
+give item Pearl bag 88 3 999
+give item Pearl_String bag 582 3 999
+give item Pretty_Feather bag 571 3 999
+give item Tiny_Mushroom bag 86 3 999
+group item Key_Items
+give item Amazing_Butter_(story) bag 2604 4 1
+give item Arboliva_Oil_(story) bag 2609 4 1
+give item Autographed_Plush_(story) bag 2597 4 1
+give item Blue_Canari_Plush_(large) bag 2634 4 1
+give item Blue_Canari_Plush_(medium) bag 2633 4 1
+give item Blue_Canari_Plush_(small) bag 2632 4 1
+give item Cherished_Ring_(no._2596)_(story) bag 2596 4 1
+give item Cherished_Ring_(no._2612)_(story) bag 2612 4 1
+give item Dirty_Scarf_(story) bag 2613 4 1
+give item Elevator_Key_(story) bag 700 4 1
+give item Gold_Canari_Plush_(large) bag 2625 4 1
+give item Gold_Canari_Plush_(medium) bag 2624 4 1
+give item Gold_Canari_Plush_(small) bag 2623 4 1
+give item Great_Butter_(story) bag 2603 4 1
+give item Green_Canari_Plush_(large) bag 2631 4 1
+give item Green_Canari_Plush_(medium) bag 2630 4 1
+give item Green_Canari_Plush_(small) bag 2629 4 1
+give item Hoennian_Salt_(story) bag 2607 4 1
+give item Hyperspace_Butter_(story) bag 2606 4 1
+give item Important_Letter_(story) bag 2611 4 1
+give item Key_to_Room_202_(story) bag 2588 4 1
+give item Lab_Key_Card_A_(story) bag 2590 4 1
+give item Lab_Key_Card_B_(story) bag 2591 4 1
+give item Lab_Key_Card_C_(story) bag 2592 4 1
+give item Lida’s_Things_(story) bag 2600 4 1
+give item Lumiosian_Butter_(story) bag 2601 4 1
+give item Nice_Butter_(story) bag 2602 4 1
+give item Pebble_(story) bag 2595 4 1
+give item Pink_Canari_Plush_(large) bag 2628 4 1
+give item Pink_Canari_Plush_(medium) bag 2627 4 1
+give item Pink_Canari_Plush_(small) bag 2626 4 1
+give item Popping_Candy_(story) bag 2610 4 1
+give item Prison_Bottle bag 765 4 1
+give item Red_Canari_Plush_(large) bag 2622 4 1
+give item Red_Canari_Plush_(medium) bag 2621 4 1
+give item Red_Canari_Plush_(small) bag 2620 4 1
+give item Revitalizing_Twig_(story) bag 2599 4 1
+give item Rotom_Catalog bag 1278 4 999
+give item Shiny_Charm bag 632 4 1
+give item Super_Lumiose_Galette_(story) bag 2589 4 1
+give item Supreme_Butter_(story) bag 2605 4 1
+give item Tasty_Trash_(story) bag 2598 4 1
+give item Zygarde_Cube bag 847 4 1
+give item Épice_Noire_(story) bag 2608 4 1
+group item Berries
+give item Aspear_Berry bag 153 5 999
+give item Babiri_Berry bag 199 5 999
+give item Charti_Berry bag 195 5 999
+give item Cheri_Berry bag 149 5 999
+give item Chesto_Berry bag 150 5 999
+give item Chilan_Berry bag 200 5 999
+give item Chople_Berry bag 189 5 999
+give item Coba_Berry bag 192 5 999
+give item Colbur_Berry bag 198 5 999
+give item Grepa_Berry bag 173 5 999
+give item Haban_Berry bag 197 5 999
+give item Hondew_Berry bag 172 5 999
+give item Hyper_Aspear_Berry bag 2655 5 999
+give item Hyper_Babiri_Berry bag 2681 5 999
+give item Hyper_Charti_Berry bag 2677 5 999
+give item Hyper_Cheri_Berry bag 2651 5 999
+give item Hyper_Chesto_Berry bag 2652 5 999
+give item Hyper_Chilan_Berry bag 2682 5 999
+give item Hyper_Chople_Berry bag 2671 5 999
+give item Hyper_Coba_Berry bag 2674 5 999
+give item Hyper_Colbur_Berry bag 2680 5 999
+give item Hyper_Grepa_Berry bag 2664 5 999
+give item Hyper_Haban_Berry bag 2679 5 999
+give item Hyper_Hondew_Berry bag 2663 5 999
+give item Hyper_Kasib_Berry bag 2678 5 999
+give item Hyper_Kebia_Berry bag 2672 5 999
+give item Hyper_Kelpsy_Berry bag 2661 5 999
+give item Hyper_Lum_Berry bag 2658 5 999
+give item Hyper_Occa_Berry bag 2666 5 999
+give item Hyper_Oran_Berry bag 2656 5 999
+give item Hyper_Passho_Berry bag 2667 5 999
+give item Hyper_Payapa_Berry bag 2675 5 999
+give item Hyper_Pecha_Berry bag 2653 5 999
+give item Hyper_Persim_Berry bag 2657 5 999
+give item Hyper_Pomeg_Berry bag 2660 5 999
+give item Hyper_Qualot_Berry bag 2662 5 999
+give item Hyper_Rawst_Berry bag 2654 5 999
+give item Hyper_Rindo_Berry bag 2669 5 999
+give item Hyper_Roseli_Berry bag 2683 5 999
+give item Hyper_Shuca_Berry bag 2673 5 999
+give item Hyper_Sitrus_Berry bag 2659 5 999
+give item Hyper_Tamato_Berry bag 2665 5 999
+give item Hyper_Tanga_Berry bag 2676 5 999
+give item Hyper_Wacan_Berry bag 2668 5 999
+give item Hyper_Yache_Berry bag 2670 5 999
+give item Kasib_Berry bag 196 5 999
+give item Kebia_Berry bag 190 5 999
+give item Kelpsy_Berry bag 170 5 999
+give item Lum_Berry bag 157 5 999
+give item Occa_Berry bag 184 5 999
+give item Oran_Berry bag 155 5 999
+give item Passho_Berry bag 185 5 999
+give item Payapa_Berry bag 193 5 999
+give item Pecha_Berry bag 151 5 999
+give item Persim_Berry bag 156 5 999
+give item Pomeg_Berry bag 169 5 999
+give item Qualot_Berry bag 171 5 999
+give item Rawst_Berry bag 152 5 999
+give item Rindo_Berry bag 187 5 999
+give item Roseli_Berry bag 686 5 999
+give item Shuca_Berry bag 191 5 999
+give item Sitrus_Berry bag 158 5 999
+give item Tamato_Berry bag 174 5 999
+give item Tanga_Berry bag 194 5 999
+give item Wacan_Berry bag 186 5 999
+give item Yache_Berry bag 188 5 999
+group item TMs
+give item TM001_Headbutt bag 328 6 1
+give item TM002_Dragon_Claw bag 329 6 1
+give item TM003_Psyshock bag 330 6 1
+give item TM004_Calm_Mind bag 331 6 1
+give item TM005_Roar bag 332 6 1
+give item TM006_Toxic bag 333 6 1
+give item TM007_Fire_Punch bag 334 6 1
+give item TM008_Bulk_Up bag 335 6 1
+give item TM009_Flip_Turn bag 336 6 1
+give item TM010_Thunder_Punch bag 337 6 1
+give item TM011_Mud_Shot bag 338 6 1
+give item TM012_Giga_Drain bag 339 6 1
+give item TM013_Ice_Punch bag 340 6 1
+give item TM014_Blizzard bag 341 6 1
+give item TM015_Hyper_Beam bag 342 6 1
+give item TM016_Light_Screen bag 343 6 1
+give item TM017_Protect bag 344 6 1
+give item TM018_Agility bag 345 6 1
+give item TM019_Zen_Headbutt bag 346 6 1
+give item TM020_Safeguard bag 347 6 1
+give item TM021_Power_Gem bag 348 6 1
+give item TM022_Solar_Beam bag 349 6 1
+give item TM023_Outrage bag 350 6 1
+give item TM024_Thunderbolt bag 351 6 1
+give item TM025_Thunder bag 352 6 1
+give item TM026_Earthquake bag 353 6 1
+give item TM027_Crunch bag 354 6 1
+give item TM028_Dig bag 355 6 1
+give item TM029_Psychic bag 356 6 1
+give item TM030_Shadow_Ball bag 357 6 1
+give item TM031_Brick_Break bag 358 6 1
+give item TM032_Double_Team bag 359 6 1
+give item TM033_Reflect bag 360 6 1
+give item TM034_Play_Rough bag 361 6 1
+give item TM035_Body_Slam bag 362 6 1
+give item TM036_Sludge_Bomb bag 363 6 1
+give item TM037_Self-Destruct bag 364 6 1
+give item TM038_Fire_Blast bag 365 6 1
+give item TM039_Rock_Tomb bag 366 6 1
+give item TM040_Aerial_Ace bag 367 6 1
+give item TM041_Waterfall bag 368 6 1
+give item TM042_Discharge bag 369 6 1
+give item TM043_Bullet_Seed bag 370 6 1
+give item TM044_Ice_Beam bag 371 6 1
+give item TM045_Iron_Head bag 372 6 1
+give item TM046_Fly bag 373 6 1
+give item TM047_Dragon_Pulse bag 374 6 1
+give item TM048_Knock_Off bag 375 6 1
+give item TM049_Flare_Blitz bag 376 6 1
+give item TM050_Overheat bag 377 6 1
+give item TM051_Surf bag 378 6 1
+give item TM052_Focus_Blast bag 379 6 1
+give item TM053_Energy_Ball bag 380 6 1
+give item TM054_Icy_Wind bag 381 6 1
+give item TM055_Close_Combat bag 382 6 1
+give item TM056_Earth_Power bag 383 6 1
+give item TM057_Hurricane bag 384 6 1
+give item TM058_Draco_Meteor bag 385 6 1
+give item TM059_Night_Slash bag 386 6 1
+give item TM060_Double-Edge bag 387 6 1
+give item TM061_Will-O-Wisp bag 388 6 1
+give item TM062_Flamethrower bag 389 6 1
+give item TM063_Water_Pulse bag 390 6 1
+give item TM064_Future_Sight bag 391 6 1
+give item TM065_Shadow_Claw bag 392 6 1
+give item TM066_Bulldoze bag 393 6 1
+give item TM067_Hydro_Pump bag 394 6 1
+give item TM068_Giga_Impact bag 395 6 1
+give item TM069_X-Scissor bag 396 6 1
+give item TM070_Swift bag 397 6 1
+give item TM071_Stone_Edge bag 398 6 1
+give item TM072_Volt_Switch bag 399 6 1
+give item TM073_Thunder_Wave bag 400 6 1
+give item TM074_Heat_Wave bag 401 6 1
+give item TM075_Swords_Dance bag 402 6 1
+give item TM076_Whirlpool bag 403 6 1
+give item TM077_Hyper_Voice bag 404 6 1
+give item TM078_Fire_Spin bag 405 6 1
+give item TM079_Electroweb bag 406 6 1
+give item TM080_Rock_Slide bag 407 6 1
+give item TM081_Iron_Tail bag 408 6 1
+give item TM082_Fire_Fang bag 409 6 1
+give item TM083_Liquidation bag 410 6 1
+give item TM084_Poison_Jab bag 411 6 1
+give item TM085_Thunder_Fang bag 412 6 1
+give item TM086_Ice_Fang bag 413 6 1
+give item TM087_Iron_Defense bag 414 6 1
+give item TM088_Work_Up bag 415 6 1
+give item TM089_U-turn bag 416 6 1
+give item TM090_Nasty_Plot bag 417 6 1
+give item TM091_Flash_Cannon bag 418 6 1
+give item TM092_Substitute bag 419 6 1
+give item TM093_Wild_Charge bag 618 6 1
+give item TM094_Rock_Smash bag 619 6 1
+give item TM095_Spikes bag 620 6 1
+give item TM096_Toxic_Spikes bag 690 6 1
+give item TM097_Dark_Pulse bag 691 6 1
+give item TM098_Power-Up_Punch bag 692 6 1
+give item TM099_Dazzling_Gleam bag 693 6 1
+give item TM100_Stealth_Rock bag 2160 6 1
+give item TM102_Whirlwind bag 2162 6 1
+give item TM103_Taunt bag 2163 6 1
+give item TM104_Curse bag 2164 6 1
+give item TM105_Heal_Block bag 2165 6 1
+give item TM106_Endure bag 2166 6 1
+give item TM107_Metronome bag 2167 6 1
+give item TM108_Gunk_Shot bag 2168 6 1
+give item TM109_Facade bag 2169 6 1
+give item TM110_Sing bag 2170 6 1
+give item TM111_Low_Sweep bag 2171 6 1
+give item TM112_Flame_Charge bag 2172 6 1
+give item TM113_Pay_Day bag 2173 6 1
+give item TM114_Shadow_Punch bag 2174 6 1
+give item TM115_Torment bag 2175 6 1
+give item TM116_False_Swipe bag 2176 6 1
+give item TM117_Poison_Fang bag 2177 6 1
+give item TM118_Mimic bag 2178 6 1
+give item TM119_Dream_Eater bag 2179 6 1
+give item TM120_Circle_Throw bag 2180 6 1
+give item TM121_Blaze_Kick bag 2181 6 1
+give item TM122_Dual_Wingbeat bag 2182 6 1
+give item TM123_Scorching_Sands bag 2183 6 1
+give item TM124_Swagger bag 2184 6 1
+give item TM125_First_Impression bag 2185 6 1
+give item TM126_Scale_Shot bag 2186 6 1
+give item TM127_Meteor_Beam bag 2187 6 1
+give item TM128_Steel_Beam bag 2188 6 1
+give item TM129_Comet_Punch bag 2189 6 1
+give item TM130_Chilling_Water bag 2190 6 1
+give item TM131_Acid_Spray bag 2191 6 1
+give item TM132_Trailblaze bag 2192 6 1
+give item TM133_Silver_Wind bag 2193 6 1
+give item TM134_Ominous_Wind bag 2194 6 1
+give item TM135_Ancient_Power bag 2195 6 1
+give item TM136_Psychic_Fangs bag 2196 6 1
+give item TM137_Magnet_Bomb bag 2197 6 1
+give item TM138_Seed_Bomb bag 2198 6 1
+give item TM139_Charge_Beam bag 2199 6 1
+give item TM140_Drain_Punch bag 2200 6 1
+give item TM141_Double_Hit bag 2201 6 1
+give item TM142_Dual_Chop bag 2202 6 1
+give item TM143_Storm_Throw bag 2203 6 1
+give item TM144_Frost_Breath bag 2204 6 1
+give item TM145_Muddy_Water bag 2205 6 1
+give item TM146_Fake_Out bag 2206 6 1
+give item TM147_Triple_Axel bag 2207 6 1
+give item TM148_Razor_Wind bag 2208 6 1
+give item TM149_Skull_Bash bag 2209 6 1
+give item TM150_Tri_Attack bag 2210 6 1
+give item TM151_Scald bag 2211 6 1
+give item TM152_Icicle_Spear bag 2212 6 1
+give item TM153_Vacuum_Wave bag 2213 6 1
+give item TM154_Petal_Dance bag 2214 6 1
+give item TM155_Solar_Blade bag 2215 6 1
+give item TM156_Sky_Attack bag 2216 6 1
+give item TM157_Fissure bag 2217 6 1
+give item TM158_Sheer_Cold bag 2218 6 1
+give item TM159_Blast_Burn bag 2219 6 1
+give item TM160_Hydro_Cannon bag 2220 6 1
+give item TM161_Frenzy_Plant bag 2221 6 1
+group item Mega_Stones
+give item Abomasite bag 674 7 1
+give item Absolite bag 677 7 1
+give item Absolite_Z bag 2638 7 1
+give item Aerodactylite bag 672 7 1
+give item Aggronite bag 667 7 1
+give item Alakazite bag 679 7 1
+give item Altarianite bag 755 7 1
+give item Ampharosite bag 658 7 1
+give item Audinite bag 757 7 1
+give item Banettite bag 668 7 1
+give item Barbaracite bag 2581 7 1
+give item Baxcalibrite bag 2648 7 1
+give item Beedrillite bag 770 7 1
+give item Blastoisinite bag 661 7 1
+give item Blazikenite bag 664 7 1
+give item Cameruptite bag 767 7 1
+give item Chandelurite bag 2574 7 1
+give item Charizardite_X bag 660 7 1
+give item Charizardite_Y bag 678 7 1
+give item Chesnaughtite bag 2575 7 1
+give item Chimechite bag 2637 7 1
+give item Clefablite bag 2559 7 1
+give item Crabominite bag 2644 7 1
+give item Darkranite bag 2568 7 1
+give item Delphoxite bag 2576 7 1
+give item Diancite bag 764 7 1
+give item Dragalgite bag 2582 7 1
+give item Dragoninite bag 2562 7 1
+give item Drampanite bag 2585 7 1
+give item Eelektrossite bag 2573 7 1
+give item Emboarite bag 2569 7 1
+give item Excadrite bag 2570 7 1
+give item Falinksite bag 2587 7 1
+give item Feraligite bag 2564 7 1
+give item Floettite bag 2579 7 1
+give item Froslassite bag 2566 7 1
+give item Galladite bag 756 7 1
+give item Garchompite bag 683 7 1
+give item Garchompite_Z bag 2640 7 1
+give item Gardevoirite bag 657 7 1
+give item Gengarite bag 656 7 1
+give item Glalitite bag 763 7 1
+give item Glimmoranite bag 2650 7 1
+give item Golisopite bag 2645 7 1
+give item Golurkite bag 2642 7 1
+give item Greninjite bag 2577 7 1
+give item Gyaradosite bag 676 7 1
+give item Hawluchanite bag 2583 7 1
+give item Heatranite bag 2567 7 1
+give item Heracronite bag 680 7 1
+give item Houndoominite bag 666 7 1
+give item Kangaskhanite bag 675 7 1
+give item Latiasite bag 684 7 1
+give item Latiosite bag 685 7 1
+give item Lopunnite bag 768 7 1
+give item Lucarionite bag 673 7 1
+give item Lucarionite_Z bag 2641 7 1
+give item Magearnite bag 2646 7 1
+give item Malamarite bag 2580 7 1
+give item Manectite bag 682 7 1
+give item Mawilite bag 681 7 1
+give item Medichamite bag 665 7 1
+give item Meganiumite bag 2563 7 1
+give item Meowsticite bag 2643 7 1
+give item Metagrossite bag 758 7 1
+give item Mewtwonite_X bag 662 7 1
+give item Mewtwonite_Y bag 663 7 1
+give item Pidgeotite bag 762 7 1
+give item Pinsirite bag 671 7 1
+give item Pyroarite bag 2578 7 1
+give item Raichunite_X bag 2635 7 1
+give item Raichunite_Y bag 2636 7 1
+give item Sablenite bag 754 7 1
+give item Salamencite bag 769 7 1
+give item Sceptilite bag 753 7 1
+give item Scizorite bag 670 7 1
+give item Scolipite bag 2571 7 1
+give item Scovillainite bag 2647 7 1
+give item Scraftinite bag 2572 7 1
+give item Sharpedonite bag 759 7 1
+give item Skarmorite bag 2565 7 1
+give item Slowbronite bag 760 7 1
+give item Staraptite bag 2639 7 1
+give item Starminite bag 2561 7 1
+give item Steelixite bag 761 7 1
+give item Swampertite bag 752 7 1
+give item Tatsugirinite bag 2649 7 1
+give item Tyranitarite bag 669 7 1
+give item Venusaurite bag 659 7 1
+give item Victreebelite bag 2560 7 1
+give item Zeraorite bag 2586 7 1
+give item Zygardite bag 2584 7 1

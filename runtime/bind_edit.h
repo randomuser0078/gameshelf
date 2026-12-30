@@ -7,8 +7,9 @@
        (physical:action). Binding an action to a button SWAPS it with that button's old action: every action stays on exactly
        one button. Only the differences from the layout are written. The extra buttons (back paddles, touchpad click) do an
        action AS WELL as its button; binding one to the action it already does takes it away.
-     Keyboard: key_map is the whole table (key:action, X11 key names; empty = KEY_MAP_DEFAULT). Binding an action to a key makes
-       it that action's only key and takes the key from any other action.
+     Keyboard: key_map is the whole table (key:action, X11 key names; empty = KEY_MAP_DEFAULT). An action can have several keys
+       (up to BE_KEYS_MAX), a key does one action. Binding an action to a key ADDS the key to it and takes the key from any other
+       action; binding a key the action already has takes it off (2026-12-28; before, a bound key was the action's only key).
    Pure C, no globals: tests/bind_edit_test.c compiles it directly. */
 #ifndef SWR_BIND_EDIT_H
 #define SWR_BIND_EDIT_H
@@ -225,35 +226,57 @@ static int be_keys_of(const char* kmap, int a, char* out, size_t n) {
   return s.count;
 }
 
+/* the most keys one action can have (what a row of the page shows); Game Shelf's Bindings::keyMaxPerAction */
+#define BE_KEYS_MAX 4
 typedef struct {
   int action;
   const char* key;
   char* out;
   size_t n, k;
-  int placed;
+  int idx, last, add;   /* the pair being read; the action's last pair that stays (-1 none); 1 = the key is being added */
 } BeKeyBind;
 static void be_kb_put(BeKeyBind* s, const char* key, int a) {
   s->k += (size_t)snprintf(s->out + s->k, s->k < s->n ? s->n - s->k : 0, "%s%s:%s", s->k ? " " : "", key, BE_ACTION[a]);
   if(s->k >= s->n) s->k = s->n - 1;
 }
+static void be_key_last_fn(const char* key, int a, void* v) {
+  BeKeyBind* s = (BeKeyBind*)v;
+  if(a == s->action && strcmp(key, s->key)) s->last = s->idx;
+  s->idx++;
+}
 static void be_key_bind_fn(const char* key, int a, void* v) {
   BeKeyBind* s = (BeKeyBind*)v;
-  if(!strcmp(key, s->key)) return;                                   /* the key leaves every other action */
-  if(a == s->action) {
-    if(!s->placed) be_kb_put(s, s->key, a);
-    s->placed = 1;
-    return;
-  }   /* where the action's first key was */
-  be_kb_put(s, key, a);
+  int i = s->idx++;
+  if(strcmp(key, s->key)) be_kb_put(s, key, a);   /* the key leaves every action (this one too: pressed again, it is taken off) */
+  if(i == s->last && s->add) be_kb_put(s, s->key, s->action);   /* after the action's last key: the file keeps its order */
 }
-/* the key_map after binding action index a to key alone; 0 = not bindable (reserved, bad name) */
+/* 1 when action index a has that key */
+static int be_key_has(const char* kmap, int a, const char* key) {
+  char k[512];
+  be_keys_of(kmap, a, k, sizeof k);
+  size_t L = strlen(key);
+  for(const char* p = k; (p = strstr(p, key)); p++)
+    if((p == k || p[-1] == ' ') && (p[L] == ' ' || p[L] == 0)) return 1;
+  return 0;
+}
+/* the key_map after key is added to action index a (the key leaves every other action); a key the action already had is taken
+   off instead. Returns 1 added, 2 taken off, 3 the action is full (BE_KEYS_MAX: out = the map as it was), 0 = not bindable
+   (reserved, bad name) */
 static int be_key_bind(const char* kmap, int a, const char* key, char* out, size_t n) {
   if(a < 0 || a >= BE_ACTIONS || !key || !*key || strchr(key, ':') || strchr(key, ' ') || be_key_reserved(key)) return 0;
-  BeKeyBind s = {a, key, out, n, 0, 0};
+  char k[512];
+  int count = be_keys_of(kmap, a, k, sizeof k), had = be_key_has(kmap, a, key);
+  if(!had && count >= BE_KEYS_MAX) {
+    snprintf(out, n, "%s", kmap ? kmap : "");
+    return 3;
+  }
+  BeKeyBind s = {a, key, out, n, 0, 0, -1, !had};
   out[0] = 0;
+  be_key_pairs(kmap, be_key_last_fn, &s);
+  s.idx = 0;
   be_key_pairs(kmap, be_key_bind_fn, &s);
-  if(!s.placed) be_kb_put(&s, key, a);
-  return 1;
+  if(!had && s.last < 0) be_kb_put(&s, key, a);
+  return had ? 2 : 1;
 }
 
 /* a person's name for an X11 key name: "Return" -> "Enter", "x" -> "X", "Shift_L" -> "Left Shift" */

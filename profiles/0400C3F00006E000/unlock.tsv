@@ -1,0 +1,205 @@
+# Mario Kart World: what "Unlock all characters and vehicles" writes into account.sav at launch (tools/cheats_launch.py).
+# Written by research/cheats/mkw (the proven recipe save_unlock2.py, results.md): a missing driver row = id + OpenState 1 + flag 1 and its
+# base-character row (state 3) if missing; a missing vehicle row = id + OpenState 1; a row that exists is never rewritten.
+# col <table> <member> <array hash> <kind>
+col driver id 44850554 UIntArray 1000
+col driver open ed0c72bf IntArray 1000
+col driver flag ce4d2dd9 BoolArray 1000
+col vehicle id 1e849d5c UIntArray 1000
+col vehicle open f39b8041 IntArray 1000
+col vehicle flag f6423fc4 BoolArray 1000
+col base id 06b94d8d UIntArray 100
+col base state de79bfcd IntArray 100
+driver d5330f41 Driver_Mario_00 9aedef7b Driver_Mario
+driver 13f70995 Driver_Yoshi_00 cadd246f Driver_Yoshi
+driver e32d72be Driver_Wario_00 209180bc Driver_Wario
+driver 0613a431 Driver_Luigi_00 2e657e84 Driver_Luigi
+driver f172ba74 Driver_Kinopio_00 25322335 Driver_Kinopio
+driver 17c01f52 Driver_Waluigi_00 6980b140 Driver_Waluigi
+driver 86957c49 Driver_Peach_00 cb4e57f5 Driver_Peach
+driver e4c5fcbb Driver_Nokonoko_00 d9ffd09d Driver_Nokonoko
+driver f065911f Driver_Rosetta_00 15ea4c71 Driver_Rosetta
+driver dbe6768c Driver_Daisy_00 85feb0c7 Driver_Daisy
+driver 94fd556e Driver_Koopa_00 a15b0711 Driver_Koopa
+driver 6cd48f8e Driver_Pauline_00 f3751b34 Driver_Pauline
+driver 6e260dc9 Driver_BabyMario_00 03d3341d Driver_BabyMario
+driver daaafe98 Driver_Jugem_00 c3ed56e0 Driver_Jugem
+driver 5152c399 Driver_Catherine_00 651fa71b Driver_Catherine
+driver cc803f13 Driver_BabyLuigi_00 38b2c2b0 Driver_BabyLuigi
+driver 8b6aae56 Driver_Kinopico_00 4b9152e0 Driver_Kinopico
+driver f2a9abae Driver_KingTeresa_00 821c9fe2 Driver_KingTeresa
+driver 4ea426a1 Driver_BabyPeach_00 ff8d542a Driver_BabyPeach
+driver f213d69c Driver_KoopaJr_00 9a6f015c Driver_KoopaJr
+driver 5f29e03b Driver_Heyho_00 cb16481d Driver_Heyho
+driver cce156be Driver_BabyDaisy_00 6b7a01e3 Driver_BabyDaisy
+driver c353e39d Driver_BabyRosetta_00 68291107 Driver_BabyRosetta
+driver 7baa7432 Driver_DK_00 9a05299f Driver_DK
+driver 2d0e9655 Driver_Totten_00 10b37e08 Driver_Totten
+driver cd071a6a Driver_Kuribo_00 01d8d7df Driver_Kuribo
+driver caae464b Driver_Karon_00 2883b7b1 Driver_Karon
+driver eee250ff Driver_PackunFlower_00 59c6e758 Driver_PackunFlower
+driver dffe51a0 Driver_Gabon_00 bb161251 Driver_Gabon
+driver 5bfde09b Driver_Hanachan_00 65eabf44 Driver_Hanachan
+driver e23bf936 Driver_HammerBros_00 315e2cc6 Driver_HammerBros
+driver b60edc0e Driver_Crab_00 837e4f4a Driver_Crab
+driver 44ed4676 Driver_Poihana_00 6afba1d6 Driver_Poihana
+driver 5f72ae5d Driver_Choropoo_00 1dec21a2 Driver_Choropoo
+driver 2cb49fa9 Driver_Pukupuku_00 7166d651 Driver_Pukupuku
+driver 868e65fe Driver_Monte_00 716c8801 Driver_Monte
+driver 8d958c16 Driver_MarioCasual_00 9aedef7b Driver_Mario
+driver 35dd9aa9 Driver_YoshiCasual_00 cadd246f Driver_Yoshi
+driver 286b5231 Driver_RosettaCasual_00 15ea4c71 Driver_Rosetta
+driver f4ecf827 Driver_LuigiCasual_00 2e657e84 Driver_Luigi
+driver 81f10bda Driver_BabyPeachCasual_00 ff8d542a Driver_BabyPeach
+driver d9dd924b Driver_NokonokoRunner_00 d9ffd09d Driver_Nokonoko
+driver 452ba635 Driver_PeachCasual_00 cb4e57f5 Driver_Peach
+driver 6851a493 Driver_BabyDaisyCasual_00 6b7a01e3 Driver_BabyDaisy
+driver b9563dc1 Driver_Poo_00 d2e7a1cb Driver_Poo
+driver b9914da9 Driver_DaisyCasual_00 85feb0c7 Driver_Daisy
+driver c80cdb44 Driver_BabyRosettaCasual_00 68291107 Driver_BabyRosetta
+driver c7f3a5f9 Driver_Tuccondor_00 90111f0b Driver_Tuccondor
+driver a20d1166 Driver_MarioRacing_00 9aedef7b Driver_Mario
+driver 4ef28b60 Driver_YoshiRacing_00 cadd246f Driver_Yoshi
+driver 42aae921 Driver_WarioRacing_00 209180bc Driver_Wario
+driver 7701e160 Driver_LuigiRacing_00 2e657e84 Driver_Luigi
+driver 4609c369 Driver_KinopioRacing_00 25322335 Driver_Kinopio
+driver c5c7dfb3 Driver_WaluigiRacing_00 6980b140 Driver_Waluigi
+driver 27c50167 Driver_PeachRacing_00 cb4e57f5 Driver_Peach
+driver 8ccf6911 Driver_KinopicoRacing_00 4b9152e0 Driver_Kinopico
+driver e99d5f16 Driver_RosettaRacing_00 15ea4c71 Driver_Rosetta
+driver 78864652 Driver_DaisyRacing_00 85feb0c7 Driver_Daisy
+driver d1c71fc4 Driver_NokonokoRacing_00 d9ffd09d Driver_Nokonoko
+driver b5928d01 Driver_KoopaRacing_00 a15b0711 Driver_Koopa
+driver 4a3e895c Driver_BabyMarioRacing_00 03d3341d Driver_BabyMario
+driver e230f32b Driver_BabyRosettaRacing_00 68291107 Driver_BabyRosetta
+driver 1d59973d Driver_HeyhoRacing_00 cb16481d Driver_Heyho
+driver a509874b Driver_BabyLuigiRacing_00 38b2c2b0 Driver_BabyLuigi
+driver cc51b5aa Driver_KoopaJrRacing_00 9a6f015c Driver_KoopaJr
+driver 28300ab7 Driver_JugemRacing_00 c3ed56e0 Driver_Jugem
+driver 81ee84d7 Driver_BabyPeachRacing_00 ff8d542a Driver_BabyPeach
+driver 84e4743f Driver_CatherineRacing_00 651fa71b Driver_Catherine
+driver 8dec4839 Driver_MarioMechanic_00 9aedef7b Driver_Mario
+driver ed685824 Driver_BabyDaisyRacing_00 6b7a01e3 Driver_BabyDaisy
+driver e8a6b29a Driver_KingTeresaRacing_00 821c9fe2 Driver_KingTeresa
+driver d1d378bb Driver_LuigiMechanic_00 2e657e84 Driver_Luigi
+driver e84c32ea Driver_MarioDesert_00 9aedef7b Driver_Mario
+driver 097b4d4c Driver_WarioDesert_00 209180bc Driver_Wario
+driver f75ab76f Driver_WaluigiHorror_00 6980b140 Driver_Waluigi
+driver 4f76fa1e Driver_LuigiDesert_00 2e657e84 Driver_Luigi
+driver 2919efa8 Driver_YoshiMovie_00 cadd246f Driver_Yoshi
+driver a521dd00 Driver_Basabasa_00 d8dafee3 Driver_Basabasa
+driver 9ef19592 Driver_DaisyDesert_00 85feb0c7 Driver_Daisy
+driver a8e8ca8e Driver_KingTeresaMovie_00 821c9fe2 Driver_KingTeresa
+driver 624e4154 Driver_KinopicoConductor_00 4b9152e0 Driver_Kinopico
+driver 869cbf05 Driver_Sambo_00 8e583ffa Driver_Sambo
+driver f656e805 Driver_Teren_00 1c6a7c61 Driver_Teren
+driver 48624056 Driver_KinopioEngineer_00 25322335 Driver_Kinopio
+driver b1c1014b Driver_MarioSheriff_00 9aedef7b Driver_Mario
+driver ff3a79ec Driver_WarioFairy_00 209180bc Driver_Wario
+driver 573f5e7e Driver_WaluigiMariachi_00 6980b140 Driver_Waluigi
+driver e244f406 Driver_LuigiFarmer_00 2e657e84 Driver_Luigi
+driver ef898557 Driver_Hacchin_00 8ea5905f Driver_Hacchin
+driver 2d994783 Driver_FishBone_00 0f76c3a0 Driver_FishBone
+driver 834f4ba9 Driver_PeachFarmer_00 cb4e57f5 Driver_Peach
+driver 2922cf18 Driver_KinopicoIce_00 4b9152e0 Driver_Kinopico
+driver fca1c2f9 Driver_Gamane_00 a698cdf8 Driver_Gamane
+driver b0e76cce Driver_Cow_00 258736d1 Driver_Cow
+driver d9f82b44 Driver_YoshiIce_00 cadd246f Driver_Yoshi
+driver d98aee03 Driver_KoopaHotrod_00 a15b0711 Driver_Koopa
+driver d2b9882a Driver_MarioVacance_00 9aedef7b Driver_Mario
+driver 3cf18052 Driver_WarioDiner_00 209180bc Driver_Wario
+driver d09a0159 Driver_RosettaAurora_00 15ea4c71 Driver_Rosetta
+driver 83fc8e8e Driver_PeachLagoonCity_00 cb4e57f5 Driver_Peach
+driver 3bba6382 Driver_WaluigiDiner_00 6980b140 Driver_Waluigi
+driver 4a92c360 Driver_HeyhoSnow_00 cb16481d Driver_Heyho
+driver 7b85f830 Driver_KinopioDiner_00 25322335 Driver_Kinopio
+driver f94ce82d Driver_KoopaRiders_00 a15b0711 Driver_Koopa
+driver 987f77f3 Driver_Snowman_00 fd7eec4f Driver_Snowman
+driver d291672e Driver_YoshiStadium_00 cadd246f Driver_Yoshi
+driver 452d0c39 Driver_KoopaJrRiders_00 9a6f015c Driver_KoopaJr
+driver e3ec94ee Driver_Penguin_00 213ab5be Driver_Penguin
+driver 249c85f8 Driver_MarioPilot_00 9aedef7b Driver_Mario
+driver 1fd3b7dd Driver_BabyPeachMarine_00 ff8d542a Driver_BabyPeach
+driver 34b619e1 Driver_DaisySwim_00 85feb0c7 Driver_Daisy
+driver 5f413198 Driver_PeachPilot_00 cb4e57f5 Driver_Peach
+driver 8d5851b4 Driver_BabyDaisyMarine_00 6b7a01e3 Driver_BabyDaisy
+driver 7c45edcf Driver_YoshiSwim_00 cadd246f Driver_Yoshi
+driver 17bf17a3 Driver_WarioPirate_00 209180bc Driver_Wario
+driver 63e27db8 Driver_BabyRosettaMarine_00 68291107 Driver_BabyRosetta
+driver 708a2ff1 Driver_BabyMarioSwim_00 03d3341d Driver_BabyMario
+driver 4d99a215 Driver_KingTeresaPirate_00 821c9fe2 Driver_KingTeresa
+driver 52a5cc02 Driver_NokonokoSailor_00 d9ffd09d Driver_Nokonoko
+driver 4792fbb8 Driver_Lifton_00 742d57c5 Driver_Lifton
+driver 13fd3a47 Driver_MarioOmatsuri_00 9aedef7b Driver_Mario
+driver 86aafe18 Driver_JugemAngler_00 c3ed56e0 Driver_Jugem
+driver 86e52ee0 Driver_BabyPeachExplore_00 ff8d542a Driver_BabyPeach
+driver 1f651dce Driver_LuigiOmatsuri_00 2e657e84 Driver_Luigi
+driver 5f5acef6 Driver_Patatenten_00 43c53954 Driver_Patatenten
+driver 8f1a5336 Driver_BabyDaisyExplore_00 6b7a01e3 Driver_BabyDaisy
+driver cfe443ca Driver_PeachYukata_00 cb4e57f5 Driver_Peach
+driver 908377fd Driver_KinopioExplore_00 25322335 Driver_Kinopio
+driver f5ea35c5 Driver_BabyRosettaExplore_00 68291107 Driver_BabyRosetta
+driver 4022242e Driver_YoshiHachimaki_00 cadd246f Driver_Yoshi
+driver f288d7a2 Driver_KinopicoExplore_00 4b9152e0 Driver_Kinopico
+driver 8e745d91 Driver_KoopaJrScout_00 9a6f015c Driver_KoopaJr
+driver ffc551e2 Driver_MarioOffroad_00 9aedef7b Driver_Mario
+driver 282e4fbe Driver_DKOffroad_00 9a05299f Driver_DK
+driver f3205ce0 Driver_NokonokoOffroad_00 d9ffd09d Driver_Nokonoko
+driver c030274c Driver_LuigiOffroad_00 2e657e84 Driver_Luigi
+driver 669e7bc6 Driver_KoopaOffroad_00 a15b0711 Driver_Koopa
+driver e65ba972 Driver_WarioStadium_00 209180bc Driver_Wario
+driver 61e01ea6 Driver_PeachOffroad_00 cb4e57f5 Driver_Peach
+driver 5247b366 Driver_PaulineOffroad_00 f3751b34 Driver_Pauline
+driver b364503d Driver_WaluigiStadium_00 6980b140 Driver_Waluigi
+driver 01010b88 Driver_DaisyOffroad_00 85feb0c7 Driver_Daisy
+driver a9b5a0e1 Driver_RosettaOffroad_00 15ea4c71 Driver_Rosetta
+driver 8f367c1f Driver_Bull_00 09a638f8 Driver_Bull
+driver 6818d170 Driver_LuigiLagoonCity_00 2e657e84 Driver_Luigi
+driver 35b42816 Driver_BabyMarioFactory_00 03d3341d Driver_BabyMario
+driver 0d671347 Driver_WarioFactory_00 209180bc Driver_Wario
+driver 241145c6 Driver_PeachResort_00 cb4e57f5 Driver_Peach
+driver 6f1f829f Driver_BabyLuigiFactory_00 38b2c2b0 Driver_BabyLuigi
+driver 45a327e4 Driver_NokonokoFlagman_00 d9ffd09d Driver_Nokonoko
+driver dfd424e3 Driver_DaisyLagoonCity_00 85feb0c7 Driver_Daisy
+driver 015c530b Driver_CatherineLagoonCity_00 651fa71b Driver_Catherine
+driver bac0fcd4 Driver_YoshiDelivery_00 cadd246f Driver_Yoshi
+vehicle 1e0030ef Vehicle_Stk_00
+vehicle d5482ead Vehicle_Rlk_00
+vehicle d2f67c58 Vehicle_Stb_00
+vehicle 6dc5688b Vehicle_Rlb_00
+vehicle 7fbf58e3 Vehicle_Rbn_00
+vehicle d5b689bf Vehicle_Kgs_00
+vehicle 6b33171f Vehicle_Sct_00
+vehicle 984e2793 Vehicle_Mhb_00
+vehicle ac3e56ab Vehicle_Snd_00
+vehicle 9e150a98 Vehicle_Bul_00
+vehicle 70ae6c1d Vehicle_Dkn_00
+vehicle f714990e Vehicle_Wtm_00
+vehicle dd8a7670 Vehicle_Rcc_00
+vehicle 969e0ee3 Vehicle_Ocn_00
+vehicle 09eb42cd Vehicle_Rcb_00
+vehicle dec019f4 Vehicle_Tbt_00
+vehicle dbc3d166 Vehicle_Pfm_00
+vehicle 9ff98c92 Vehicle_Bds_00
+vehicle 62d404ff Vehicle_Amb_00
+vehicle b9f41c94 Vehicle_Lob_00
+vehicle 4970352f Vehicle_Ptn_00
+vehicle 05ce7ba1 Vehicle_Hrl_00
+vehicle 23286cac Vehicle_Snm_00
+vehicle 97ca6f44 Vehicle_Esp_00
+vehicle 22833dab Vehicle_Mov_00
+vehicle dae61bc2 Vehicle_Mqn_00
+vehicle 843da004 Vehicle_Crp_00
+vehicle 9248c3c5 Vehicle_Hvc_00
+vehicle b60bfa96 Vehicle_Cpt_00
+vehicle 9520bdc1 Vehicle_H2o_00
+vehicle 8f06dd11 Vehicle_Dlp_00
+vehicle 48d23f25 Vehicle_Rkt_00
+vehicle 7a508d99 Vehicle_Bsn_00
+vehicle 1348ea91 Vehicle_Dmp_00
+vehicle 82fb4bf2 Vehicle_Stm_00
+vehicle 52321c3d Vehicle_Blk_00
+vehicle f60f86fd Vehicle_Skl_00
+vehicle 76da9b6e Vehicle_Bil_00
+vehicle 5c94295d Vehicle_Alt_00
+vehicle e2ffa36c Vehicle_Kpv_00

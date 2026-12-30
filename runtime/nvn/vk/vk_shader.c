@@ -1720,7 +1720,7 @@ vks_shader *vksh_make(const char *key, const uint8_t *spv, size_t spv_size, cons
         b->kind = !strcmp(k, "support") ? VKB_SUPPORT : !strcmp(k, "cbuf") ? VKB_CBUF : !strcmp(k, "c1") ? VKB_C1 : !strcmp(k, "drvcb") ? VKB_DRV : !strcmp(k, "sbuf") ? VKB_SBUF :
                   !strcmp(k, "tex") ? VKB_TEX : !strcmp(k, "tbuf") ? VKB_TBUF : !strcmp(k, "img") ? VKB_IMG : !strcmp(k, "ubo_ptr") ? VKB_UBOP : !strcmp(k, "sbuf_ubo") ? VKB_SBUF_UBO :
                   !strcmp(k, DMSH_KIND_GMEM_MAP) ? VKB_GMEM_MAP : !strcmp(k, DMSH_KIND_GMEM_LOG) ? VKB_GMEM_LOG :
-                  !strcmp(k, DMSH_KIND_TEX_POOL) ? VKB_TEX_POOL : !strcmp(k, DMSH_KIND_SAMP_POOL) ? VKB_SAMP_POOL : VKB_UNKNOWN;
+                  !strcmp(k, DMSH_KIND_TEX_POOL) ? VKB_TEX_POOL : !strcmp(k, DMSH_KIND_SAMP_POOL) ? VKB_SAMP_POOL : !strcmp(k, "payload_buf") ? VKB_PAYBUF : VKB_UNKNOWN;
         // Reflections made before nxs_refl.py named them: the translator's sentinel uniform slot (DMSH_GMEM_MAP_CB_SLOT) read as a storage buffer kept in uniform slot 252
         if (b->kind == VKB_SBUF_UBO && b->reg == DMSH_GMEM_MAP_CB_SLOT - 3) b->kind = vj_int(vj_get(nv, "off"), 0) == DMSH_GMEM_LOG_CB_OFFSET * 4 ? VKB_GMEM_LOG : VKB_GMEM_MAP;
         // Arrays of texture handles the shader indexes at run time (2026-12-07): tex_ubo = the handles in the game's uniform slot reg from byte off,
@@ -1979,7 +1979,7 @@ static vks_shader *get_l(const nxs_shader *n) {   // g_shl held
         g_loaded++;
         vk_hm_put(&g_sh, n->key, s);
         { char k[128]; int o = 0; int cnt[VKB_UNKNOWN + 1] = {0}; for (int i = 0; i < s->nb; i++) cnt[s->b[i].kind]++;
-          static const char *nm[] = {"", "support", "cbuf", "c1", "drv", "sbuf", "tex", "tbuf", "img", "ubop", "sbuf_ubo", "gmem_map", "gmem_log", "tex_pool", "samp_pool", "tex_ubo", "tex_c2a", "?"};
+          static const char *nm[] = {"", "support", "cbuf", "c1", "drv", "sbuf", "tex", "tbuf", "img", "ubop", "sbuf_ubo", "gmem_map", "gmem_log", "tex_pool", "samp_pool", "tex_ubo", "tex_c2a", "payload_buf", "?"};
           for (int i = 1; i <= VKB_UNKNOWN; i++) if (cnt[i]) o += snprintf(k + o, sizeof k - o, " %s %d", nm[i], cnt[i]);
           VKLOG("shader %s (%s):%s%s%s", n->key, s->stage == VKS_VS ? "vertex" : s->stage == VKS_FS ? "fragment" : s->stage == VKS_CS ? "compute" : s->stage == VKS_GS ? "geometry" : "tessellation", k,
                 s->drv_read[0] || s->drv_read[2] ? " (reads driver segments)" : "", s->s2cs ? " (Switch 2 compute bank)" : ""); }

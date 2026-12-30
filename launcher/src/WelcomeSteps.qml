@@ -237,7 +237,7 @@ Item {
                     onPicked: backend.setOption("memory", "lean")
                 }
                 Lede {
-                    text: qsTr("You can change this any time: <b>Options</b>, <b>Graphics</b>, <b>Memory use</b>. It applies the next time a game starts.")
+                    text: qsTr("You can change this any time: <b>Options</b>, <b>Sound and picture</b>, <b>Memory use</b>. It applies the next time a game starts.")
                     color: Theme.c("#8a8a92"); font.pixelSize: 15
                 }
             }

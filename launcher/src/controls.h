@@ -55,6 +55,9 @@ public:
     Q_INVOKABLE QVariantMap live(int seat);
     Q_INVOKABLE void rumbleTest(int seat, int percent);   // a short rumble at that strength
     Q_INVOKABLE void watchSeats(bool on);   // keeps `seats` current (the shelf's controller bar)
+    // Players (2026-12-28): the controllers of two seats change places (one may be empty), remembered like any seat (seatIds).
+    // false, and nothing changes, when it would leave Player 1 empty while a controller is connected (the runtime moves one up)
+    Q_INVOKABLE bool swapSeats(int a, int b);
     // the runtime's id of a controller: SDL GUID (hex) + "-" + serial, | ; and spaces made _ (the same as backend_x11.c dev_id)
     static QString deviceId(const QByteArray &guid16, const QString &serial);
     // the name the controller gives itself (the kernel's, at SDL's device path under sysRoot), else SDL's: a Backbone Pro that says it
@@ -65,6 +68,12 @@ public:
     // b33: SDL's combined Joy-Con pair has no device of its own: the Bluetooth addresses of the Joy-Cons connected (left first, then
     // right, comma-separated) when there is exactly one left and one right, so Disconnect drops both; "" otherwise
     static QString joyconPairAddresses(const QString &sysRoot);
+    // A Bluetooth controller's battery from the kernel (2026-12-29; the runtime's pad_battery.h): the power supply of the HID device
+    // whose HID_UNIQ is the address, else one whose name carries the address. {percent 0..100, charging, low, coarse}; empty when
+    // the kernel has none. The percentage is the driver's, or a step (Joy-Cons, Pro Controller: Critical 5, Low 25, Normal 50,
+    // High 75, Full 100: coarse). low: 15 % or less, or the Low / Critical step, and not on a charger. "a,b" (a Joy-Con pair):
+    // the emptier half
+    static QVariantMap batteryOf(const QString &sysRoot, const QString &addresses);
     // b33: Joy-Cons as a pair (SDL combines a left and a right) or each its own player; changes the controllers live
     Q_INVOKABLE void setJoyconsCombined(bool on);
 
@@ -97,6 +106,7 @@ signals:
     void waitingChanged();
     void padsChanged();
     void seatsChanged();
+    void batteryLow(int player, const QString &name, int percent);   // a seated controller's battery got low (once, until charged)
     void seatIdsChanged();   // a controller took a seat it did not have: the shelf keeps the new list (Backend::setPlayers)
     void sticksFreeChanged();
     void backHoldChanged();
@@ -129,6 +139,7 @@ private:
     QVariantList m_seats;
     QStringList m_seatIds{"", "", "", ""};
     int m_seatInst[4] = {-1, -1, -1, -1};   // the SDL instance in each seat
+    QStringList m_lowSaid;                  // the controllers (ids) whose low battery has been said
     bool m_watchSeats = false;
     bool m_sticksFree = false;
     qreal m_backHold = 0;

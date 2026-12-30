@@ -1,4 +1,5 @@
 #include "bluetooth.h"
+#include "controls.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -84,7 +85,10 @@ bool Bluetooth::looksLikeController(const QString &name, const QString &icon) {
     return icon == "input-gaming" || names.match(name).hasMatch();
 }
 
-QString Bluetooth::kindOf(const QString &name) {
+QString Bluetooth::kindOf(const QString &name, const QString &modalias) {
+    const QString m = modalias.toLower();
+    const qsizetype v = m.indexOf(":v"), p = m.indexOf('p', v + 6);
+    const QString maker = v >= 0 ? m.mid(v + 2, 4) : QString(), model = p >= 0 ? m.mid(p + 1, 4) : QString();
     const QString n = name.toLower();
     if (n.contains("joy-con (l)") || n.contains("joycon (l)") || n.contains("joy-con l"))
         return "joycon-left";
@@ -97,6 +101,12 @@ QString Bluetooth::kindOf(const QString &name) {
     if (n.contains("xbox"))
         return "xbox";
     if (n.contains("dualsense") || n.contains("dualshock") || n.contains("wireless controller"))
+        return "playstation";
+    if (maker == "057e")
+        return model == "2006" ? "joycon-left" : model == "2007" ? "joycon-right" : model == "2009" ? "pro" : "gamepad";
+    if (maker == "045e")
+        return "xbox";
+    if (maker == "054c")
         return "playstation";
     return "gamepad";
 }
@@ -128,6 +138,88 @@ bool Bluetooth::withoutDriver(const QString &sysRoot, const QString &address) {
     return seen;   // false when there is no HID device for it (yet: it appears a moment after connecting)
 }
 
+bool Bluetooth::unidentified(const QString &sysRoot, const QString &address) {
+    const QByteArray uniq = "HID_UNIQ=" + address.toLower().toUtf8();
+    const QString dir = sysRoot + "/bus/hid/devices";
+    bool blank = false;
+    for (const QString &dev : QDir(dir).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        QFile f(dir + "/" + dev + "/uevent");
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QList<QByteArray> lines = f.readAll().split('\n');
+        if (!lines.contains(uniq))
+            continue;
+        for (const QByteArray &l : lines) {
+            if (!l.startsWith("HID_ID="))
+                continue;
+            const QList<QByteArray> id = l.mid(7).split(':');   // bus:vendor:product
+            if (id.size() == 3 && id[1].toUInt(nullptr, 16) == 0 && id[2].toUInt(nullptr, 16) == 0)
+                blank = true;
+            else
+                return false;   // one with an identity: it works
+        }
+    }
+    return blank;
+}
+
+bool Bluetooth::twinAddress(const QString &a, const QString &b) {
+    const QStringList x = a.split(':'), y = b.split(':');
+    if (x.size() != 6 || y.size() != 6)
+        return false;
+    int differ = -1;
+    for (int i = 0; i < 6; i++) {
+        bool okX = false, okY = false;
+        const int p = x[i].toInt(&okX, 16), q = y[i].toInt(&okY, 16);
+        if (!okX || !okY)
+            return false;
+        if (p == q)
+            continue;
+        if (differ >= 0 || qAbs(p - q) != 1)
+            return false;
+        differ = i;
+    }
+    return differ >= 0 && differ < 5;
+}
+
+bool Bluetooth::forgetTwin(const QString &path, const QString &name) {
+    const QString address = prop(path, "org.bluez.Device1", "Address").toString();
+    QDBusReply<ManagedObjects> reply = callNow("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects");
+    if (!reply.isValid() || address.isEmpty() || m_adapter.isEmpty())
+        return false;
+    bool any = false;
+    const ManagedObjects objects = reply.value();
+    for (auto it = objects.begin(); it != objects.end(); ++it) {
+        const QVariantMap d = it.value().value("org.bluez.Device1");
+        if (d.isEmpty() || it.key().path() == path || !d.value("Paired").toBool() || d.value("Connected").toBool())
+            continue;
+        if (d.value("Alias").toString() != name && d.value("Name").toString() != name)
+            continue;
+        if (!twinAddress(address, d.value("Address").toString()))
+            continue;
+        const QDBusMessage r = callNow(m_adapter, "org.bluez.Adapter1", "RemoveDevice", {QVariant::fromValue(it.key())});
+        qInfo("bluetooth: %s paired as %s: its older entry %s %s", qPrintable(name), qPrintable(address), qPrintable(d.value("Address").toString()),
+              r.type() == QDBusMessage::ErrorMessage ? qPrintable("stays: " + r.errorMessage()) : "removed");
+        any = any || r.type() != QDBusMessage::ErrorMessage;
+    }
+    return any;
+}
+
+void Bluetooth::reidentify(const QString &path, const QString &name) {
+    m_identPath = path;
+    m_busy = path;
+    say(tr("Finishing the set-up of %1…").arg(name));
+    auto *w = new QDBusPendingCallWatcher(callLater(path, "org.bluez.Device1", "Disconnect", {}, 15000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, path, name](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        // (whatever the disconnect answered: the connect below says what is wrong, if anything)
+        QTimer::singleShot(3000, this, [this, path, name] {
+            m_busy.clear();
+            connectAfterPair(path, name, true);
+        });
+    });
+    refresh();
+}
+
 void Bluetooth::refresh() {
     QDBusReply<ManagedObjects> reply = callNow("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects");
     QString adapter;
@@ -154,10 +246,14 @@ void Bluetooth::refresh() {
             // a controller nearby that is not paired only counts while it answers (RSSI): an old sighting is no use
             if (!paired && !d.contains("RSSI") && it.key().path() != m_busy)
                 continue;
+            const QVariantMap battery = connected ? Controls::batteryOf("/sys", d.value("Address").toString()) : QVariantMap();
             list << QVariantMap{{"path", it.key().path()}, {"name", name.isEmpty() ? d.value("Address").toString() : name},
                                 {"address", d.value("Address")}, {"paired", paired}, {"connected", connected},
                                 {"noDriver", connected && withoutDriver("/sys", d.value("Address").toString())},
-                                {"busy", it.key().path() == m_busy}, {"kind", kindOf(name)},
+                                // a connected controller's battery, percent (the kernel's; -1: it has none)
+                                {"battery", battery.value("percent", -1).toInt()}, {"batteryLow", battery.value("low").toBool()},
+                                {"charging", battery.value("charging").toBool()},
+                                {"busy", it.key().path() == m_busy}, {"kind", kindOf(name, d.value("Modalias").toString())},
                                 {"rssi", d.contains("RSSI") ? d.value("RSSI").toInt() : -999},
                                 {"wantsPair", paired && !connected && d.contains("RSSI")}};
         }
@@ -317,6 +413,8 @@ void Bluetooth::pair(const QString &path) {
             return;
         }
         setProp(path, "org.bluez.Device1", "Trusted", true);   // it reconnects by itself from now on
+        m_identPath.clear();
+        m_twinGone = forgetTwin(path, name);
         connectAfterPair(path, name, true);
     });
     refresh();
@@ -338,12 +436,18 @@ void Bluetooth::connectAfterPair(const QString &path, const QString &name, bool 
             }
             say(friendly(r.error().name()), true);
         } else {
-            say(tr("%1 is connected.").arg(name));
+            say(m_twinGone ? tr("%1 is connected. Its older entry was removed.").arg(name) : tr("%1 is connected.").arg(name));
             // "connected for a split second" (2026-12-13, Joy-Cons back from the Switch): BlueZ's connect can succeed and the link
             // drop at once when the controller refuses the old key. Still connected 4 s later = fine
             QTimer::singleShot(4000, this, [this, path, name, seen, fresh] {
-                if (!m_busy.isEmpty() || prop(path, "org.bluez.Device1", "Connected").toBool())
+                if (!m_busy.isEmpty())
                     return;
+                if (prop(path, "org.bluez.Device1", "Connected").toBool()) {
+                    // a first connection can come up without the controller's identity (the generic driver): once more
+                    if (fresh && m_identPath != path && unidentified("/sys", prop(path, "org.bluez.Device1", "Address").toString()))
+                        reidentify(path, name);
+                    return;
+                }
                 if (!fresh && (seen || seenNow(path)))
                     repairLost(path, name);
                 else

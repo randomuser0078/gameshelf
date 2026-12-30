@@ -9,6 +9,7 @@
 #include "pad_layout.h"
 #include "pad_tune.h"
 #include "pad_name.h"
+#include "pad_battery.h"
 #include "key_map.h"
 #include "overlay.h"
 #include <X11/Xlib.h>
@@ -52,9 +53,42 @@ static int g_mouse_mode, g_mouse_invert, g_mouse_sens = 100, g_mcap, g_mdx, g_md
 static u64 g_mouse_time, g_mbtn;
 static i32 g_mouse_rx, g_mouse_ry;
 #include "mouse_pan.h"
+#include "mouse_raw.h"
+/* ini mouse_input: raw (default: the mouse's own counts, mouse_raw.h) or pointer (the desktop pointer's movement, the way before
+   2026-12-28, also what is used when raw motion is not available) */
+static int g_raw_op, g_raw_off;
+/* the Joy-Con 2 mouse sensor (svc_hid.c jcms_tick) moves with the captured mouse: its raw counts, else the pointer's movement */
+extern volatile int g_jcms_mouse_dx, g_jcms_mouse_dy, g_jcms_mouse_on;
+static void jcms_mouse(int dx, int dy) {
+  __atomic_fetch_add(&g_jcms_mouse_dx, dx, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&g_jcms_mouse_dy, dy, __ATOMIC_RELAXED);
+}
+/* The pointer way counted 8.5 (slow) to 17 (fast) times the mouse's own counts on the PC it was tuned on (2026-12-28, Splatoon's log:
+   desktop acceleration, a 2x screen scale and the out-of-date centre). Panning, the speed scheme and the native camera were tuned on
+   those counts, so raw counts are multiplied for them; the even mode is tuned on raw counts, so the pointer's are divided for it. */
+#define MOUSE_POINTER_PER_RAW 12
+static double g_raw_x, g_raw_y;
+/* what both ways counted while the mouse was captured, a line every 5 s of use (the first 60): |raw| and |pointer| sums, events */
+static struct { double raw, ptr; int raw_n, ptr_n, peak, lines; u64 since; } g_mstat;
+static void mouse_stat(u64 now, int counts_this_poll) {
+  if(counts_this_poll > g_mstat.peak) g_mstat.peak = counts_this_poll;
+  if(!g_mstat.since) g_mstat.since = now;
+  if(now - g_mstat.since < 5000000000ull) return;
+  if((g_mstat.raw_n || g_mstat.ptr_n) && g_mstat.lines < 60) {
+    g_mstat.lines++;
+    LOG("mouse: 5 s: raw %.0f counts in %d events, pointer %.0f in %d events (pointer / raw %.2f), most in one poll %d, using %s\n", g_mstat.raw,
+        g_mstat.raw_n, g_mstat.ptr, g_mstat.ptr_n, g_mstat.raw > 0 ? g_mstat.ptr / g_mstat.raw : 0.0, g_mstat.peak,
+        g_raw_op && !g_raw_off ? "raw" : "pointer");
+  }
+  g_mstat.raw = g_mstat.ptr = 0;
+  g_mstat.raw_n = g_mstat.ptr_n = g_mstat.peak = 0;
+  g_mstat.since = now;
+}
 #include "splash_img.h"   /* the SwitchRECOMP startup screen: startup_screen() */
-static int g_mouse_speed;
-static MousePan g_mpan;   /* ini mouse_stick: pan (default, mouse_pan.h) or speed (the old scheme below) */
+static int g_mouse_speed, g_mouse_even = 1;
+/* ini mouse_stick: even (the default, mouse_pan.h), classic (panning, the default until 2026-12-28) or speed (the old scheme below).
+   "pan" was what every ini said as the written default, not a choice: it reads as even */
+static MousePan g_mpan;
 extern int g_opt_fps;
 extern void swr_focus_changed(int focused); /* svc_core.c (b22) */
 /* vibration: the HID service's two motor amplitudes (0..1), sent to the controller by the pad thread (SDL_GameControllerRumble) */
@@ -142,8 +176,10 @@ void backend_ini(const char* k, const char* v) {
     g_mouse_sens = (int)(n * 100 + .5);
   } else if(!strcmp(k, "mouse_invert"))
     g_mouse_invert = atoi(v) & 3;
+  else if(!strcmp(k, "mouse_input"))
+    g_raw_off = !strcmp(v, "pointer");
   else if(!strcmp(k, "mouse_stick"))
-    g_mouse_speed = !strcmp(v, "speed");
+    g_mouse_speed = !strcmp(v, "speed"), g_mouse_even = !g_mouse_speed && strcmp(v, "classic") != 0;
   else if(!strcmp(k, "mouse_camera")) {
     extern void mcam_set_native(int);
     mcam_set_native(!strcmp(v, "native"));
@@ -337,6 +373,7 @@ static PadSnap g_padsnap[SWR_PLAYERS];
 typedef struct {
   float acc[3], gyro[3];
   u64 acc_t, gyro_t, sent_t; /* sensor times, us */
+  u64 seen_ns;               /* b53: when its last reading came (plat_ns) */
   ImuRest rest;
 } ImuSide;
 typedef struct {
@@ -347,9 +384,19 @@ typedef struct {
   int used, motion; /* used: played with since it connected (b22: only then does losing it pause the game) */
   float rl, rh, hl, hh;
   u32 xheld, xseen; /* the extra buttons (Guide, Capture, paddles) */
+  int combo_held;   /* Plus + Minus were both down at the last read (the pause menu pair) */
+  char addr[40];    /* its Bluetooth address ("a,b": a Joy-Con pair's two), "" on a cable or not known yet: whose battery to read */
+  u64 batt_ns;      /* when its battery was last read (0: read it now) */
   PadTune tune;     /* b24: this controller's tuning, looked up again when the table changes (tune_ver) */
   int tune_ver;
   int halves;       /* b33: a Joy-Con pair whose halves SDL reads apart (ACCEL_L / GYRO_L / ACCEL_R / GYRO_R) */
+  /* b53: the motion watch (imu_watch): lost = which sides went silent (bit 0 left, 1 right, 2 the whole), since when, the tries so far
+     and when the next one is due; read_fail = SDL refused the last sensor read (seat_read) */
+  int lost, heal_n, read_fail, stall_done;
+  u64 lost_ns, heal_at;
+  /* the motion's pulse (imu_watch, once a minute into the log): readings SDL gave and samples handed to the game since the last line */
+  u32 beat_ev, beat_sent;
+  u64 beat_ns;
   ImuSide imu[3];   /* b33: the motion samples being put together: [0] left half, [1] right half, [2] the whole controller */
 } Seat;
 static Seat g_seat[SWR_PLAYERS];                  /* the pad thread's */
@@ -358,6 +405,10 @@ static void imu_side_feed(int s, int side, ImuSide* m, int gyro, const float* d,
 static char g_seat_id[SWR_PLAYERS][72];           /* remembered (ini players=), under g_padlk */
 static char g_seat_name[SWR_PLAYERS][64];         /* the controller in each seat, "" = none, under g_padlk (the menu reads it) */
 static char g_seat_kind[SWR_PLAYERS];              /* its type for the live test's drawing (backend_tune_kind), under g_padlk */
+/* the battery of the controller in each seat (pad_battery.h: the kernel's reading for its Bluetooth address), read by the pad thread
+   when it connects and every 20 s; g_seat_batt_on: one is known. Under g_padlk (the menu and the low-battery note read them) */
+static PadBattery g_seat_batt[SWR_PLAYERS];
+static int g_seat_batt_on[SWR_PLAYERS];
 static volatile int g_max_players = SWR_PLAYERS, g_kb_player = 1;
 static volatile int g_claim;                      /* the menu waits for a button: seat + 1 */
 static volatile int g_seats_dirty;                /* players= changed: the main thread writes the ini */
@@ -419,6 +470,7 @@ static void seat_close(int s, const char* why) {
   memset(&g_padsnap[s], 0, sizeof g_padsnap[s]);
   g_seat_name[s][0] = 0;
   g_seat_kind[s] = 0;
+  g_seat_batt_on[s] = 0;
   pthread_mutex_unlock(&g_padlk);
   LOG("controllers: player %d %s\n", s + 1, why);
 }
@@ -489,6 +541,12 @@ static void seat_swap(int a, int b) { /* the Players page: the controller in sea
   char k = g_seat_kind[a];
   g_seat_kind[a] = g_seat_kind[b];
   g_seat_kind[b] = k;
+  PadBattery pbt = g_seat_batt[a];
+  g_seat_batt[a] = g_seat_batt[b];
+  g_seat_batt[b] = pbt;
+  int pbo = g_seat_batt_on[a];
+  g_seat_batt_on[a] = g_seat_batt_on[b];
+  g_seat_batt_on[b] = pbo;
   memcpy(i, g_seat_id[a], sizeof i);
   memcpy(g_seat_id[a], g_seat_id[b], sizeof i);
   memcpy(g_seat_id[b], i, sizeof i);
@@ -511,6 +569,34 @@ static void dev_id(int idx, SDLGC* gc, char* out, size_t n) {
   for(char* c = out; *c; c++)
     if(!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || *c == '.' || *c == ':' || *c == '-'))
       *c = '_';
+}
+/* the seat's controller's battery, from the kernel (pad thread: at connect, then every 20 s). Its Bluetooth address is looked for
+   until found: SDL's serial or device path, and for SDL's combined Joy-Con pair the two Joy-Cons the kernel has (the second half's HID
+   device can appear a moment after the pair does). A controller on a cable has no address and shows no battery */
+static void seat_battery(int s) {
+  Seat* t = &g_seat[s];
+  t->batt_ns = plat_ns() | 1;
+  if(!t->addr[0]) {
+    char one[18];
+    pthread_mutex_lock(&g_padlk);
+    char kind = g_seat_kind[s];
+    pthread_mutex_unlock(&g_padlk);
+    if(pad_bt_address("/sys", sdl.Path ? sdl.Path(t->gc) : NULL, sdl.Serial ? sdl.Serial(t->gc) : NULL, one))
+      snprintf(t->addr, sizeof t->addr, "%s", one);
+    else if(kind == 'J')
+      pad_joycon_pair_addresses("/sys", t->addr, sizeof t->addr);
+    if(t->addr[0]) LOG("controllers: player %d is on Bluetooth (%s)\n", s + 1, t->addr);
+  }
+  PadBattery b = {-1, 0, 0, 0};
+  int on = t->addr[0] && pad_battery("/sys", t->addr, &b);
+  pthread_mutex_lock(&g_padlk);
+  int was_on = g_seat_batt_on[s], was = g_seat_batt[s].percent, was_low = g_seat_batt[s].low;
+  g_seat_batt[s] = b;
+  g_seat_batt_on[s] = on;
+  pthread_mutex_unlock(&g_padlk);
+  if(on && (!was_on || was != b.percent || was_low != b.low))
+    LOG("controllers: player %d battery %d%%%s%s%s\n", s + 1, b.percent, b.coarse ? " (a step, not a measurement)" : "",
+        b.charging ? ", charging" : "", b.low ? ", low" : "");
 }
 /* a newly opened controller into seat s */
 static void seat_take(int s, SDLGC* gc, int inst, const char* id, int want_motion) {
@@ -666,7 +752,7 @@ static void seat_read(int s) {
       int k = extra[i];
       int on = sdl.Button(g, k) != 0;
       u32 m = 1u << k;
-      if(on && !(t->xheld & m) && k == 5) ovl_home(); /* Home / Guide: the pause menu (overlay.c), any player's */
+      if(on && !(t->xheld & m) && k == 5) ovl_home_seat(s); /* Home / Guide: the pause menu (overlay.c), any player's */
       if(on && !(t->xheld & m)) {
         if(!(t->xseen & m)) {
           t->xseen |= m;
@@ -679,6 +765,19 @@ static void seat_read(int s) {
       }
       t->xheld = on ? t->xheld | m : t->xheld & ~m;
     }
+  }
+  /* Plus + Minus together (SDL 6 Start + 4 Back) = the pause menu too: a controller with no Home button (Moonlight's on-screen
+     one). Once per press of the pair; while both are down the game gets neither (the one pressed first has already reached it). */
+  {
+    int both = sdl.Button(g, 4) && sdl.Button(g, 6);
+    if(both && !t->combo_held) {
+      LOG("controllers: player %d Plus + Minus: the pause menu\n", s + 1);
+      ovl_home_seat(s);
+    }
+    t->combo_held = both;
+    if(both)
+      for(unsigned i = 0; i < sizeof PAD_SDL / sizeof PAD_SDL[0]; i++)
+        if(PAD_SDL[i].sdl == 4 || PAD_SDL[i].sdl == 6) pb &= ~(1ull << PAD_SDL[i].bit);
   }
   for(int i = 0; i < 6; i++) ax[i] = sdl.Axis(g, i);
   int moved = pb || abs(ax[0]) > 12000 || abs(ax[1]) > 12000 || abs(ax[2]) > 12000 || abs(ax[3]) > 12000 || ax[4] > 12000 ||
@@ -698,7 +797,18 @@ static void seat_read(int s) {
     }
   }
   float a[3] = {0, 0, 0}, w[3] = {0, 0, 0};
-  if(t->motion && (sdl.GetSensorData(g, 1, a, 3) || sdl.GetSensorData(g, 2, w, 3))) t->motion = 0;
+  /* b53: a refused sensor read used to switch the motion off for good, without a word. Now it is this poll only (the controller
+     reads at rest), it is said once, and said again when the reads are back */
+  int mo = t->motion;
+  if(mo && (sdl.GetSensorData(g, 1, a, 3) || sdl.GetSensorData(g, 2, w, 3))) {
+    mo = 0;
+    a[0] = a[1] = a[2] = w[0] = w[1] = w[2] = 0;
+    if(!t->read_fail) LOG("motion: player %d: SDL refused the sensor read; trying again every poll\n", s + 1);
+    t->read_fail = 1;
+  } else if(t->read_fail) {
+    LOG("motion: player %d: the sensor reads are back\n", s + 1);
+    t->read_fail = 0;
+  }
   pthread_mutex_lock(&g_padlk);
   if(t->tune_ver != g_tune_ver) { /* b24: a new controller, or the tuning changed */
     t->tune = pt_find(g_tune_tab, g_tune_n, t->id);
@@ -706,20 +816,20 @@ static void seat_read(int s) {
   }
   /* b24 motion tuning, on the turn rate in SDL's frame (X right: tilting up and down, Y up: turning left and right); the
      accelerometer stays as measured, so the gravity pull (svc_hid.c) still levels the controller */
-  if(t->motion && t->tune.gyro != 100) {
+  if(mo && t->tune.gyro != 100) {
     float k = t->tune.gyro / 100.0f;
     for(int i = 0; i < 3; i++) w[i] *= k;
   }
-  if(t->motion && (t->tune.ginv & 2)) w[0] = -w[0];
-  if(t->motion && (t->tune.ginv & 1)) w[1] = -w[1];
+  if(mo && (t->tune.ginv & 2)) w[0] = -w[0];
+  if(mo && (t->tune.ginv & 1)) w[1] = -w[1];
   PadSnap* q = &g_padsnap[s];
   q->tune = t->tune;
   q->on = 1;
   q->pb = pb;
   q->xb = t->xheld;
   memcpy(q->ax, ax, sizeof ax);
-  q->motion = t->motion;
-  if(t->motion) {
+  q->motion = mo;
+  if(mo) {
     const float G = 9.80665f, T = 6.2831853f;
     /* SDL's frame (X right, Y up, Z towards the player) to the console's, as the emulators (yuzu, Eden) convert it: a pad lying face up
        reads (0, 0, -1) G. (2026-12-06: flipping axes here to fix inverted up/down in Ocarina made the aim unreliable; the cause was the
@@ -796,6 +906,8 @@ static void imu_side_feed(int s, int side, ImuSide* m, int gyro, const float* d,
     memcpy(m->acc, d, 12);
     m->acc_t = t_us;
   }
+  m->seen_ns = plat_ns();
+  g_seat[s].beat_ev++;
   if(m->acc_t != m->gyro_t || m->acc_t == m->sent_t) return;
   m->sent_t = t_us;
   Seat* t = &g_seat[s];
@@ -810,7 +922,10 @@ static void imu_side_feed(int s, int side, ImuSide* m, int gyro, const float* d,
   for(int i = 0; i < 3; i++) gy[i] -= m->rest.off[i];
   extern void hid_imu_sample(int p, int side, const float acc[3], const float gyro[3], u64 t_ns);
   hid_imu_sample(s, side, acc, gy, t_us * 1000ull);
+  g_seat[s].beat_sent++;
 }
+#define EV_KINDS 6
+static u32 g_ev_other, g_ev_kind[EV_KINDS], g_ev_kind_n[EV_KINDS]; /* pad thread: the non-motion events taken out since the last line */
 static void imu_drain(void) {
   if(!sdl.PeepEvents) return;
   SdlSensorEvent ev[64];
@@ -827,6 +942,96 @@ static void imu_drain(void) {
       } else if((k == 1 || k == 2) && !t->halves)
         imu_side_feed(s, -1, &t->imu[2], k == 2, ev[i].data, ev[i].ts_us);
     }
+  /* Every OTHER event SDL queued is taken out too (2026-12-29). Only the motion events were ever read, so the axis, button, battery and
+     device events stayed in SDL's queue for good; it holds 65535, and once it is full SDL drops every new event, the motion ones with
+     them: a Joy-Con pair's motion stopped about 134 s into Sports Resort while both Joy-Cons were still sending and the buttons (read
+     as state, not as events) went on working. Nothing here needs those events: controllers that come and go are found by
+     NumJoysticks / GetAttached. g_ev_other counts them, by type, for the motion watch's once-a-minute line */
+  for(int half = 0; half < 2; half++)
+    while((n = sdl.PeepEvents(ev, 64, 2 /* SDL_GETEVENT */, half ? 0x65a : 0, half ? 0xffff : 0x658)) > 0)
+      for(int i = 0; i < n; i++) {
+        g_ev_other++;
+        int k = 0;
+        while(k < EV_KINDS - 1 && g_ev_kind[k] && g_ev_kind[k] != ev[i].type) k++;
+        g_ev_kind[k] = ev[i].type;
+        g_ev_kind_n[k]++;
+      }
+}
+/* b53: the motion watch. A controller's motion can stop while its buttons go on working: the Joy-Con falls back to its simple report
+   (SDL's Switch driver then reads the buttons and has no way back to the full report), or its sensor is switched off and SDL's own
+   re-enable does not get through. Until now only disconnecting and reconnecting brought it back. A resting controller still sends 200
+   readings a second, so no reading at all for 2 s from a side that should send = lost: it is logged, and the sensors are switched off
+   and on again through SDL (that sends the report mode and the sensor-on command again, what a reconnect does), at 2 s, 5 s, 8 s and
+   then every 30 s. SWR_MOTION_WATCH=0: only the log, no tries. SWR_MOTION_TEST_STALL=<s>: a test, s seconds after a controller
+   connects its sensors are switched off behind the watch's back once, to see the watch bring them back */
+static void imu_sensors(Seat* t, int on) {
+  for(int k = 1; k <= (t->halves ? 6 : 2); k++) sdl.SetSensorEnabled(t->gc, k, on);
+}
+static void imu_watch(void) {
+  if(!sdl.PeepEvents || !sdl.SetSensorEnabled) return;
+  static int heal = -1, stall = -1;
+  if(heal < 0) heal = !getenv("SWR_MOTION_WATCH") || atoi(getenv("SWR_MOTION_WATCH"));
+  if(stall < 0) stall = getenv("SWR_MOTION_TEST_STALL") ? atoi(getenv("SWR_MOTION_TEST_STALL")) : 0;
+  u64 now = plat_ns();
+  for(int s = 0; s < SWR_PLAYERS; s++) {
+    Seat* t = &g_seat[s];
+    if(!t->gc || !t->motion) continue;
+    if(stall > 0 && !t->stall_done && now - t->on_ns >= (u64)stall * 1000000000ull) {
+      t->stall_done = 1;
+      imu_sensors(t, 0);
+      LOG("motion: player %d: TEST: sensors switched off behind the watch (SWR_MOTION_TEST_STALL)\n", s + 1);
+    }
+    /* once a minute, one line: what came from SDL and what went to the game. A stop that the lines above do not explain (readings
+       still coming, the game not moving) shows here: samples handed on or not, the game's motion buffer there or not (2026-12-29: a
+       stop in Sports Resort's archery while both Joy-Cons were still sending) */
+    if(!t->beat_ns) t->beat_ns = now;
+    if(now - t->beat_ns >= 60000000000ull) {
+      extern int hid_imu_state(unsigned long long* written);
+      unsigned long long wr = 0;
+      int buf = hid_imu_state(&wr);
+      LOG("motion: player %d: last minute %u readings from SDL, %u samples handed on; the game's motion buffer is %s (%llu written since it was set)\n",
+          s + 1, t->beat_ev, t->beat_sent, buf ? "set" : "not set", wr);
+      if(g_ev_other) { /* (all controllers' together; once, at the first seat's line) */
+        char kinds[160];
+        int o = 0;
+        kinds[0] = 0;
+        for(int k = 0; k < EV_KINDS && g_ev_kind[k]; k++)
+          o += snprintf(kinds + o, sizeof kinds - (size_t)o, "%s0x%x x %u", k ? ", " : "", g_ev_kind[k], g_ev_kind_n[k]);
+        LOG("motion: %u other SDL events taken out of the queue since the last line (type x count: %s; the last one counts every further type)\n", g_ev_other, kinds);
+        g_ev_other = 0;
+        memset(g_ev_kind, 0, sizeof g_ev_kind);
+        memset(g_ev_kind_n, 0, sizeof g_ev_kind_n);
+      }
+      t->beat_ev = t->beat_sent = 0;
+      t->beat_ns = now;
+    }
+    int lost = 0;
+    for(int k = t->halves ? 0 : 2; k < (t->halves ? 2 : 3); k++) {
+      u64 seen = t->imu[k].seen_ns > t->on_ns ? t->imu[k].seen_ns : t->on_ns;
+      if(now - seen >= 2000000000ull) lost |= 1 << k;
+    }
+    if(!lost) {
+      if(t->lost) LOG("motion: player %d: readings are back after %.1f s (%d tries)\n", s + 1, (now - t->lost_ns) / 1e9, t->heal_n);
+      t->lost = t->heal_n = 0;
+      continue;
+    }
+    if(lost != t->lost) {
+      if(!t->lost) { t->lost_ns = now; t->heal_at = now; t->heal_n = 0; }
+      LOG("motion: player %d: no reading for 2 s from %s (buttons %s since it connected)%s\n", s + 1,
+          lost == 1 ? "the left Joy-Con" : lost == 2 ? "the right Joy-Con" : lost == 3 ? "both Joy-Cons" : "the controller",
+          t->used ? "used" : "not used", heal ? "" : "; watch is off, no tries");
+      t->lost = lost;
+    }
+    if(!heal || now < t->heal_at) continue;
+    u64 t0 = plat_ns();
+    imu_sensors(t, 0);
+    int bad = 0;
+    for(int k = 1; k <= (t->halves ? 6 : 2); k++) bad |= sdl.SetSensorEnabled(t->gc, k, 1) != 0;
+    t->heal_n++;
+    t->heal_at = now + (t->heal_n < 3 ? 3000000000ull : 30000000000ull);
+    LOG("motion: player %d: sensors switched off and on again (try %d, took %.0f ms%s)\n", s + 1, t->heal_n, (plat_ns() - t0) / 1e6,
+        bad ? ", SDL refused" : "");
+  }
 }
 /* b33 test switch SWR_IMU_FAKE=1: player 1 gets a resting Joy-Con pair's motion (both halves, 200 Hz: gravity face up plus a still
    sensor's noise, 0.003 G and 0.0005 turns/s) whatever is connected, for hidden runs without controllers. Off by default.
@@ -899,6 +1104,7 @@ static void* pad_thread(void* arg) {
         seat_close(s, "let go (max_players)");
     }
     imu_drain();
+    imu_watch();
     imu_fake();
     u64 now = plat_ns();
     if(now - scan >= (g_regroup_until ? 250000000ull : 1000000000ull)) { /* b39: quicker while Joy-Cons regroup */
@@ -909,6 +1115,8 @@ static void* pad_thread(void* arg) {
       if(g_seat[s].gc) {
         seat_read(s);
         any = 1;
+        /* (seat_read can swap seats: the Players page) */
+        if(g_seat[s].gc && (!g_seat[s].batt_ns || (now > g_seat[s].batt_ns && now - g_seat[s].batt_ns >= 20000000000ull))) seat_battery(s);
       }
     usleep(any ? 2000 : 20000);
   }
@@ -1087,6 +1295,32 @@ int backend_player_name(int s, char* out, int n) {
   snprintf(out, (size_t)n, "%s", g_seat_name[s]);
   pthread_mutex_unlock(&g_padlk);
   return out[0] != 0;
+}
+/* the battery of the seat's controller (overlay.h): 1 + its percentage when the kernel knows one (a Bluetooth controller).
+   SWR_TEST_BATTERY=N or N,low or N,charging: player 1 reads that, controller or not (tests: the menu's header and the note) */
+int backend_pad_battery(int s, int* percent, int* charging, int* low) {
+  static int tp = -2, tl, tc;
+  if(tp == -2) {
+    const char* e = getenv("SWR_TEST_BATTERY");
+    tp = e && *e ? atoi(e) : -1;
+    tl = e && strstr(e, "low") != NULL;
+    tc = e && strstr(e, "charging") != NULL;
+  }
+  if(s < 0 || s >= SWR_PLAYERS) return 0;
+  if(tp >= 0) {
+    if(s) return 0; /* (player 1 only: one note) */
+    *percent = tp > 100 ? 100 : tp;
+    *charging = tc;
+    *low = tl;
+    return 1;
+  }
+  pthread_mutex_lock(&g_padlk);
+  int on = g_seat_batt_on[s] && g_seat_name[s][0];
+  *percent = g_seat_batt[s].percent;
+  *charging = g_seat_batt[s].charging;
+  *low = g_seat_batt[s].low;
+  pthread_mutex_unlock(&g_padlk);
+  return on;
 }
 void backend_player_claim(int s) {
   g_claim = s >= 0 && s < SWR_PLAYERS ? s + 1 : 0;
@@ -1284,6 +1518,18 @@ void backend_mouse_mode_set(int on) {
   g_mouse_mode = on != 0;
   if(!on) mouse_capture(0);
 }
+int backend_mouse_sens_get(void) {
+  return g_mouse_sens;
+}
+void backend_mouse_sens_set(int percent) {
+  g_mouse_sens = percent < 10 ? 10 : percent > 500 ? 500 : percent;
+}
+int backend_mouse_invert_get(void) {
+  return g_mouse_invert;
+}
+void backend_mouse_invert_set(int bits) {
+  g_mouse_invert = bits & 3;
+}
 void backend_screenshot(void) {
   g_shot_req = 1;
 }
@@ -1469,6 +1715,12 @@ void video_init(const char* title) {
     LOG("window: %s\n", m == 2 ? "fullscreen" : m == 1 ? "borderless window" : "windowed");
   }
   XMapWindow(dpy, win);
+  {
+    const char* why;
+    g_raw_op = mouse_raw_init(dpy, &why);
+    LOG("mouse: %s%s%s\n", g_raw_op ? "raw motion available (XInput 2)" : "no raw motion: ", why,
+        g_raw_op && g_raw_off ? ", not used (mouse_input=pointer)" : "");
+  }
   XFlush(dpy);
   /* fullscreen start (2026-12-08): Hyprland ignores _NET_WM_STATE set before the map, and EWMH says a mapped window must ask with a
      ClientMessage, so once the window is mapped (MapNotify, up to 2 s) the fullscreen request is sent again. Other window managers
@@ -1653,6 +1905,7 @@ static void mouse_capture(int on) {
     XFlush(dpy);
   }
   g_mcap = on;
+  g_raw_x = g_raw_y = 0;
   g_mdx = g_mdy = 0;
   g_mbtn = 0;
   g_mouse_rx = g_mouse_ry = 0;
@@ -1797,7 +2050,15 @@ void video_poll(void) {
   while(XPending(dpy)) {
     XEvent e;
     XNextEvent(dpy, &e);
-    if(e.type == KeyPress)
+    double rdx, rdy;
+    if(e.type == GenericEvent) {
+      if(mouse_raw_event(dpy, &e, g_raw_op, &rdx, &rdy) && g_mcap) {
+        g_raw_x += rdx;
+        g_raw_y += rdy;
+        g_mstat.raw += fabs(rdx) + fabs(rdy);
+        g_mstat.raw_n++;
+      }
+    } else if(e.type == KeyPress)
       key_down(&e.xkey);
     else if(e.type == KeyRelease) {
       KeySym k = XLookupKeysym(&e.xkey, 0);
@@ -1846,9 +2107,14 @@ void video_poll(void) {
     else if(e.type == MotionNotify && g_mcap) {
       int dx = e.xmotion.x - g_ww / 2, dy = e.xmotion.y - g_wh / 2;
       if(dx || dy) {
-        g_mdx += dx;
-        g_mdy += dy;
-        mouse_center();
+        if(!g_raw_op || g_raw_off) {
+          g_mdx += dx;
+          g_mdy += dy;
+          jcms_mouse(dx, dy);
+        }
+        g_mstat.ptr += abs(dx) + abs(dy);
+        g_mstat.ptr_n++;
+        mouse_center(); /* (with raw motion too: the pointer stays in the window) */
       }
     } else if(e.type == ConfigureNotify) {
       int w = e.xconfigure.width > 0 ? e.xconfigure.width : 1, h = e.xconfigure.height > 0 ? e.xconfigure.height : 1;
@@ -1868,16 +2134,31 @@ void video_poll(void) {
   }
   u64 k = keys_held, b = k & 0xFFFFull;
   i32 lx = axis(k, 40, 42), ly = axis(k, 43, 41), rx = axis(k, 44, 46), ry = axis(k, 47, 45);
+  if(g_mcap && g_raw_op && !g_raw_off) { /* raw motion: whole counts now, the fraction stays for the next poll */
+    int wx = (int)g_raw_x, wy = (int)g_raw_y;
+    g_raw_x -= wx;
+    g_raw_y -= wy;
+    g_mdx += wx;
+    g_mdy += wy;
+    jcms_mouse(wx, wy);
+  }
+  g_jcms_mouse_on = g_mcap;
+  if(g_mcap) mouse_stat(plat_ns(), abs(g_mdx) + abs(g_mdy));
+  int raw_now = g_raw_op && !g_raw_off, old_scale = raw_now ? MOUSE_POINTER_PER_RAW : 1;
   if(g_mcap) { /* mouse_camera=native: the game's camera takes the motion while it is the player's (mouse_cam.c) */
     extern int mcam_take(int, int, u32, int, int, int, int);
-    if(mcam_take(g_mdx, g_mdy, (u32)(b | g_mbtn), rx, ry, g_mouse_sens, g_mouse_invert)) {
+    /* the native camera's 100%: 2.4 times its degrees a raw count (user-set in Ocarina of Time, 2026-12-28: 20% on raw counts x 12) */
+    if(mcam_take(g_mdx, g_mdy, (u32)(b | g_mbtn), rx, ry, raw_now ? g_mouse_sens * MOUSE_POINTER_PER_RAW / 5 : g_mouse_sens / 5, g_mouse_invert)) {
       g_mdx = g_mdy = 0;
       mouse_pan_reset(&g_mpan, plat_ns());
     }
   }
   if(g_mcap && !g_mouse_speed) { /* panning (mouse_pan.h) */
     int x, y;
-    mouse_pan_read(&g_mpan, g_mdx, g_mdy, g_mouse_sens / 100.0, plat_ns(), &x, &y);
+    if(g_mouse_even)
+      mouse_even_read(&g_mpan, g_mdx, g_mdy, g_mouse_sens / 100.0 / (raw_now ? 1 : MOUSE_POINTER_PER_RAW), plat_ns(), &x, &y);
+    else
+      mouse_pan_read(&g_mpan, g_mdx * old_scale, g_mdy * old_scale, g_mouse_sens / 100.0, plat_ns(), &x, &y);
     g_mdx = g_mdy = 0;
     g_mouse_rx = x;
     g_mouse_ry = y;
@@ -1892,7 +2173,7 @@ void video_poll(void) {
     if(elapsed >= 8000000ull) {
       double sensitivity = 5.0 * pow(250.0, (g_mouse_sens - 10) / 490.0),
              scale = 32767.0 * 500000.0 * sensitivity / (double)elapsed;
-      double x = g_mdx * scale, y = -g_mdy * scale;
+      double x = g_mdx * old_scale * scale, y = -g_mdy * old_scale * scale;
       g_mdx = g_mdy = 0;
       g_mouse_rx = (i32)(x > 32767 ? 32767 : x < -32767 ? -32767 : x);
       g_mouse_ry = (i32)(y > 32767 ? 32767 : y < -32767 ? -32767 : y);

@@ -74,6 +74,8 @@ static int load(ent *e) {   // g_lk held: the cache's entry, when it exists and 
     snprintf(p, sizeof p, "%s.spv", base); char *s = slurp(p, &sn, 0);
     const char *c = strstr(j, "\"chain\": \"");
     int ok = s && sn >= 20 && !(sn & 3) && chain_of(chain, sizeof chain) && c && !strncmp(c + 10, chain, strlen(chain)) && c[10 + strlen(chain)] == '"';
+    // a task payload past Vulkan's 16384 bytes, translated before such payloads went through a buffer (nxs_cache.py big_payload_unfixed): it stops the GPU (b64), so it is made again
+    if (ok) { const char *pl = strstr(j, "\"payload\": "); if (pl && atoi(pl + 11) > 16384 && !strstr(j, "\"task\": false") && !strstr(j, "\"payload_buf\"")) ok = 0; }
     if (!ok) { if (s && j && c) g_n.stale++; free(j); free(s); return 0; }
     e->sh = (nxs_shader){{0}, (const uint8_t *)s, sn, j, jn}; snprintf(e->sh.key, sizeof e->sh.key, "%s", e->key);
     e->state = E_FOUND; g_n.keys++;

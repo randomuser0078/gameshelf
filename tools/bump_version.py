@@ -35,7 +35,7 @@ def write(path, text):
 
 def main():
     ap = argparse.ArgumentParser(description='Raise the version by one for the next full check.')
-    ap.add_argument('--gameshelf', default=(os.path.join(HERE, 'launcher') if os.path.isdir(os.path.join(HERE, 'launcher')) else os.path.expanduser('~/Projects/gameshelf')), help="Game Shelf's source folder (launcher/ here, else a checkout of its own)")
+    ap.add_argument('--gameshelf', default=(os.path.join(HERE, 'launcher') if os.path.isdir(os.path.join(HERE, 'launcher')) else os.path.join(os.path.dirname(HERE), 'gameshelf')), help="Game Shelf's source folder (launcher/ here, else a checkout of its own)")
     ap.add_argument('--dry-run', action='store_true', help='say what would change, change nothing')
     a = ap.parse_args()
     pro = os.path.join(a.gameshelf, 'gameshelf.pro')

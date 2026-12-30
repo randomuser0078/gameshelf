@@ -158,6 +158,7 @@ def reflect(key, stage, spv, res, s2_cs=False):
         b = {'set': (m.deco(v, S.DecDescriptorSet) or [0])[0], 'binding': (m.deco(v, S.DecBinding) or [None])[0], 'name': nm, 'descriptor': desc, 'count': count}
         n = {}
         if nm == 'support_buffer': n = {'kind': A['KIND_SUPPORT']}   # the translator's support buffer (Ryujinx's layout: render scale, viewport, fragment flags)
+        elif nm == 'mesh_payload': n = {'kind': 'payload_buf'}   # nxs_spv.py MeshStage: the ring large task payloads go through (vk_replay.c)
         elif re.fullmatch(r'[a-z]+_c(\d+)', nm):
             k = int(re.fullmatch(r'[a-z]+_c(\d+)', nm).group(1))
             n = {'kind': A['KIND_CBUF'], 'reg': k - 3} if 3 <= k <= 16 else {'kind': A['KIND_C1'] if k == 1 else A['KIND_DRVCB'], 'bank': k}

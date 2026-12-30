@@ -24,7 +24,7 @@ enum {
   OVK_END,
   OVK_SHIFT
 };
-enum { OVL_PAGE_MAIN, OVL_PAGE_SETTINGS, OVL_PAGE_CONTROLS, OVL_PAGE_QUIT, OVL_PAGE_PLAYERS, OVL_PAGE_AV, OVL_PAGE_TUNE, OVL_PAGE_PAIR, OVL_PAGES };
+enum { OVL_PAGE_MAIN, OVL_PAGE_SETTINGS, OVL_PAGE_CONTROLS, OVL_PAGE_QUIT, OVL_PAGE_PLAYERS, OVL_PAGE_AV, OVL_PAGE_TUNE, OVL_PAGE_PAIR, OVL_PAGE_CHEATS, OVL_PAGE_CHEATPICK, OVL_PAGE_CASK, OVL_PAGE_INPUT, OVL_PAGE_KBM, OVL_PAGES };
 
 /* main.c */
 void ovl_init(const char* title);
@@ -39,6 +39,7 @@ int ovl_key(int key, uint32_t ch);            /* a key press: key = OVK_*, or OV
 void ovl_pad(uint64_t* b, int32_t* lx, int32_t* ly, int32_t* rx,
              int32_t* ry);   /* after each poll: while modal the pad drives it, the game gets nothing */
 void ovl_home(void);                           /* the controller's Home / Guide button (any thread) */
+void ovl_home_seat(int seat);                  /* the same, from that player's controller: the menu's header shows its battery */
 /* pausing by itself (b22, 2026-12-10). The backend reports, the overlay decides (ini pause_on_disconnect, default on;
    pause_on_focus_loss, default off) and opens the menu from ovl_pad, on the main thread:
    ovl_controller(0): the controller in use went away (the backend only says so for one that was used and connected for a while);
@@ -61,6 +62,10 @@ int backend_fullscreen_get(void);
 void backend_fullscreen_set(int on);
 int backend_mouse_mode_get(void);
 void backend_mouse_mode_set(int on);
+int backend_mouse_sens_get(void); /* percent, 10..500; -1: not in this backend */
+void backend_mouse_sens_set(int percent);
+int backend_mouse_invert_get(void); /* bit 0 left / right, bit 1 up / down; -1: not in this backend */
+void backend_mouse_invert_set(int bits);
 void backend_screenshot(void);
 void backend_overlay_opened(void); /* let the mouse go, forget held keys */
 void backend_ini(const char* key, const char* value); /* a setting changed now (key_map, button_map: the tables are rebuilt) */
@@ -74,6 +79,8 @@ void backend_players_max_set(int n);
 int backend_keyboard_player(void);                 /* keyboard_player: 0 = off, 1..4 */
 void backend_keyboard_player_set(int p);
 int backend_player_name(int seat, char* out, int n); /* 1 + the controller's name when one sits there */
+/* 1 + the battery of the seat's controller when the kernel knows it (Bluetooth): percent 0..100, on a charger, running low */
+int backend_pad_battery(int seat, int* percent, int* charging, int* low);
 void backend_player_claim(int seat);               /* the next controller to press a button moves to this seat (-1: stop waiting) */
 int backend_player_claiming(void);                 /* still waiting: seat + 1, else 0 */
 /* b39: Joy-Cons in pairs or one per player, switched while the game runs (weak defaults in overlay.c: -1 = no Joy-Cons row) */

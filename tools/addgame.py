@@ -374,8 +374,8 @@ def preflight(info, a, st, prog):
     newest = newest_source(os.path.join(HERE, 'runtime')) if os.path.exists(os.path.join(HERE, '.git')) else 0
     if newest > os.path.getmtime(RUNTIME) + 60:
         st.warn('The runtime was changed after it was last built (%s): this game gets the built one. Rebuild it first for the changes: '
-                + BUILD_RUNTIME
-                % datetime.datetime.fromtimestamp(os.path.getmtime(RUNTIME)).strftime('%b %d %H:%M'))
+                % datetime.datetime.fromtimestamp(os.path.getmtime(RUNTIME)).strftime('%b %d %H:%M')
+                + BUILD_RUNTIME)
     if not a.no_shaders and not translator_runs():
         st.warn('The shader translator cannot run here (%s): the shaders are translated while the game runs (slow first minutes)' % TRANSLATOR_BIN)
     if not os.path.isdir(FONTS):

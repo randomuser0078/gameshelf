@@ -31,6 +31,9 @@
 #include "overlay_fonts.h"
 #include "bind_edit.h"
 #include "bt_pair.h"
+#ifndef _WIN32
+#include "pad_battery.h"
+#endif
 #define SWR_OVL_PLAYERS 4 /* rt.h SWR_PLAYERS */
 
 /* ------------------------------------------------------------------ state (g_lk) */
@@ -51,8 +54,11 @@ static int fps_pos(int m) {
   return 0;
 }
 static volatile int g_home_req;             /* the Home button, from the pad thread */
+static volatile int g_home_seat = -1;       /* whose controller it was (ovl_home_seat), -1: not said */
+static int g_menu_seat = -1;                /* the player whose controller opened the menu (the header shows its battery), -1: the keyboard / by itself */
 /* pausing by itself (b22): the settings, the reports from the backend and why the menu is open */
 enum { WHY_NONE, WHY_PAD, WHY_PAD_BACK, WHY_FOCUS, WHY_ASK }; /* WHY_ASK (b39): the game's controller applet wants more players */
+static volatile int g_clock24; /* ini clock_24h: the menu's clock, 0 = 12-hour (the default) */
 static volatile int g_pause_pad = 1, g_pause_focus = 0; /* ini pause_on_disconnect, pause_on_focus_loss */
 /* Sound and picture (b23): ini volume (0..100), mute, background_audio (0 the same, 1 quieter, 2 silent), present_mode (0 vsync,
    1 fast = mailbox, 2 off = immediate). g_unfocused: the window has not got the focus (g_unfocus_ns is cleared once it is seen) */
@@ -83,7 +89,7 @@ static int g_kb_len, g_kb_caret, g_kb_max, g_kb_shift, g_kb_row, g_kb_col;
 static volatile int g_kb_done;              /* 1 OK, 2 cancel */
 /* the mouse (2026-12-09): the areas the last drawing made clickable, in canvas pixels. Drawn into g_hit_new by the present thread, then
    published to g_hit under g_lk for the main thread's ovl_mouse. A later area lies on top of an earlier one */
-enum { H_ROW, H_DEC, H_INC, H_CELL, H_KEY, H_KBOT, H_CARD, H_UP, H_DOWN, H_TAB };
+enum { H_ROW, H_DEC, H_INC, H_CELL, H_KEY, H_KBOT, H_CARD, H_UP, H_DOWN, H_TAB, H_SUGG };
 typedef struct {
   float x0, y0, x1, y1;
   int kind, a, b;
@@ -96,6 +102,12 @@ static int CW, CH; /* the canvas size (the drawing code below) */
 /* the Controls page (2026-12-09): this game's bindings as the ini has them (read when the page opens, changed only here), the column
    (0 keyboard, 1 controller), the first row shown, and the wait for a key or a button (g_cap 1 / 2) for action g_cap_act */
 static char g_b_layout[32] = "switch", g_b_bmap[512], g_b_kmap[2048];
+/* 2026-12-28: the page's changes wait for Apply, as in Game Shelf's Controls panel: g_b_* is what the page shows, g_s_* what the game
+   uses (the ini). OVL_PAGE_CASK asks "apply?" when the page is left with changes; g_cask_close: the menu was closing, so it closes after
+   the answer */
+static char g_s_bmap[512], g_s_kmap[2048];
+static int g_cask_close;
+#define PAGE_YN(p) ((p) == OVL_PAGE_QUIT || (p) == OVL_PAGE_CASK) /* a question with two buttons side by side */
 static int g_ccol, g_cscroll, g_cvis = 12;
 static volatile int g_cap;
 static int g_cap_act, g_cap_armed, g_cap_release;
@@ -147,6 +159,24 @@ __attribute__((weak)) int backend_mouse_mode_get(void) {
 __attribute__((weak)) void backend_mouse_mode_set(int on) {
   (void)on;
 }
+/* the mouse's sensitivity in percent (10..500) and its inversion (bit 0 left / right, bit 1 up / down); -1: not in this backend */
+__attribute__((weak)) int backend_mouse_sens_get(void) {
+  return -1;
+}
+__attribute__((weak)) void backend_mouse_sens_set(int percent) {
+  (void)percent;
+}
+__attribute__((weak)) int backend_mouse_invert_get(void) {
+  return -1;
+}
+__attribute__((weak)) void backend_mouse_invert_set(int bits) {
+  (void)bits;
+}
+/* the game's profile (profile.c); a build without it has no per-game hints */
+__attribute__((weak)) const char* profile_str(const char* key, const char* def) {
+  (void)key;
+  return def;
+}
 __attribute__((weak)) void backend_screenshot(void) {}
 __attribute__((weak)) int backend_players_max(void) {
   return -1;
@@ -163,6 +193,12 @@ __attribute__((weak)) void backend_keyboard_player_set(int p) {
 __attribute__((weak)) int backend_player_name(int seat, char* out, int n) {
   (void)seat;
   if(n > 0) out[0] = 0;
+  return 0;
+}
+__attribute__((weak)) int backend_pad_battery(int seat, int* percent, int* charging, int* low) {
+  (void)seat;
+  *percent = -1;
+  *charging = *low = 0;
   return 0;
 }
 __attribute__((weak)) void backend_player_claim(int seat) {
@@ -356,6 +392,8 @@ void ovl_ini(const char* k, const char* v) {
     g_fp_note = atoi(v) != 0;
   else if(!strcmp(k, "pause_on_focus_loss"))
     g_pause_focus = atoi(v) != 0;
+  else if(!strcmp(k, "clock_24h"))
+    g_clock24 = atoi(v) != 0;
   else if(!strcmp(k, "volume")) {
     int x = atoi(v);
     g_volume = x < 0 ? 0 : x > 100 ? 100 : x;
@@ -371,8 +409,15 @@ void ovl_ini(const char* k, const char* v) {
 }
 /* the game's sound level (audio.c, its own final mix, never the game's renderer): 0 with the menu open or muted; the volume on a
    square curve (50% sounds about half as loud); a third of it, or nothing, while another window has the focus */
+static volatile int g_search_row; /* (defined below) the cheat whose list the keyboard searches, else -1 */
+/* the game waits: the menu is open, or the keyboard the menu opened to search a cheat's list (a keyboard the GAME asked for
+   holds only the game's asking thread, as on the console) */
+static int game_held(void) {
+  int m = g_mode;
+  return m == M_MENU || (m == M_KEYS && g_search_row >= 0);
+}
 float swr_ovl_audio_gain(void) {
-  if(g_mode == M_MENU || g_mute) return 0;
+  if(game_held() || g_mute) return 0;
   float g = (float)g_volume / 100.f;
   g *= g;
   if(g_unfocused && g_bg_audio) g = g_bg_audio == 2 ? 0 : g * 0.3f;
@@ -388,12 +433,14 @@ int ovl_paused(void) {
   return g_mode != M_NONE;
 }
 int swr_ovl_muted(void) {
-  return g_mode == M_MENU;
+  return game_held();
 }
 
+static int g_toast_warn; /* the note is a warning: an amber dot */
 static void toast_for(const char* s, uint64_t ns) {
   snprintf(g_toast, sizeof g_toast, "%s", s);
   g_toast_until = plat_ns() + ns;
+  g_toast_warn = 0;
   changed();
 }
 static void toast(const char* s) {
@@ -428,6 +475,56 @@ static void first_play_note(uint64_t now) {
   LOG("overlay: first-play note shown (%llu pipelines queued in the last second; first_play_note=0 turns it off)\n", (unsigned long long)d);
 }
 
+/* runtime/cheats.c: the Cheats page's rows. Weak defaults: the tests build overlay.c without it */
+__attribute__((weak)) int cheats_enabled(void) { return 0; }
+__attribute__((weak)) int cheats_rows(void) { return 0; }
+__attribute__((weak)) int cheats_any_on(void) { return 0; }
+__attribute__((weak)) const char* cheats_row_label(int i) { (void)i; return ""; }
+__attribute__((weak)) const char* cheats_row_value(int i) { (void)i; return ""; }
+__attribute__((weak)) void cheats_row_change(int i, int d) { (void)i; (void)d; }
+/* a long pick list (cheats.c): searched by name with the keyboard, the names found are the rows of OVL_PAGE_CHEATPICK */
+__attribute__((weak)) int cheats_row_searchable(int i) { (void)i; return 0; }
+__attribute__((weak)) int cheats_row_state(int i) { (void)i; return 0; }
+__attribute__((weak)) int cheats_row_is_pick(int i) { (void)i; return 0; }
+__attribute__((weak)) void cheats_row_off(int i) { (void)i; }
+__attribute__((weak)) int cheats_search(int i, const char* q) { (void)i; (void)q; return 0; }
+__attribute__((weak)) int cheats_suggest(int i, const char* q, const char** out, int max) { (void)i; (void)q; (void)out; (void)max; return 0; }
+__attribute__((weak)) int cheats_found(void) { return 0; }
+__attribute__((weak)) int cheats_found_more(void) { return 0; }
+__attribute__((weak)) const char* cheats_found_label(int k) { (void)k; return ""; }
+__attribute__((weak)) int cheats_found_take(int k) { (void)k; return 0; }
+/* a give cheat (Get Item): its row opens the list page with its categories, a category its things; a thing is given when chosen */
+__attribute__((weak)) int cheats_row_is_give(int i) { (void)i; return 0; }
+__attribute__((weak)) int cheats_give_open(int i) { (void)i; return 0; }
+__attribute__((weak)) int cheats_found_back(void) { return 0; }
+__attribute__((weak)) int cheats_found_row(void) { return -1; }
+__attribute__((weak)) const char* cheats_found_title(void) { return "Pick one"; }
+__attribute__((weak)) const char* cheats_notice(void) { return ""; }
+/* the one-time question before a game's first cheat is shown on the list page; notes under rows */
+__attribute__((weak)) int cheats_asking(void) { return 0; }
+__attribute__((weak)) int cheats_row_kind(int i) { (void)i; return 0; }   /* 0 a switch, 1 a list to open, 2 a heading, 3 a plain action */
+__attribute__((weak)) int cheats_row_hidden(int i) { (void)i; return 0; } /* a row of a menu cheat's list, not of the page */
+__attribute__((weak)) int cheats_found_state(int k) { (void)k; return -1; }
+__attribute__((weak)) int cheats_on_count(void) { return 0; }
+/* a pick cheat's own page (its switch, the search, its whole list scrolling) */
+__attribute__((weak)) int cheats_found_scrolls(void) { return 0; }
+__attribute__((weak)) int cheats_found_mark(int k) { (void)k; return 0; }
+__attribute__((weak)) int cheats_found_scroll(int d) { (void)d; return 0; }
+__attribute__((weak)) void cheats_found_pos(int* off, int* win, int* all) { *off = *win = *all = 0; }
+__attribute__((weak)) int cheats_found_sel(void) { return -1; }
+__attribute__((weak)) const char* cheats_found_tag(int k) { (void)k; return NULL; }
+__attribute__((weak)) int cheats_search_exact(int i, const char* q) { return cheats_search(i, q); }
+__attribute__((weak)) int cheats_qty_max(void) { return 0; }
+__attribute__((weak)) int cheats_qty_give(int n) { (void)n; return 0; }
+__attribute__((weak)) void cheats_qty_cancel(void) {}
+/* the keyboard's strip of matching names: they can be highlighted (row -1 of the keyboard) and chosen, by pad, keys or mouse */
+static int g_sugg_n, g_kb_exact, g_kb_qty; /* names shown; a name was chosen from the strip; the keyboard asks "how many" */
+static char g_sugg[12][64];
+__attribute__((weak)) const char* cheats_found_note(int k) { (void)k; return NULL; }
+__attribute__((weak)) const char* cheats_row_note(int i) { (void)i; return NULL; }
+static volatile int g_search_row = -1;      /* the cheat whose list the keyboard is searching (the keyboard was opened from the menu) */
+static char g_search_text[64];
+
 /* ------------------------------------------------------------------ the menu's rows */
 enum {
   R_RESUME,
@@ -445,6 +542,10 @@ enum {
   R_QUIT_NO,
   R_DISPLAY, /* settings: replaces R_FULLSCREEN where the backend has it */
   R_CRESET,
+  R_CAPPLY,
+  R_CCANCEL,
+  R_CASK_YES,
+  R_CASK_NO,
   R_PAUSE_PAD,
   R_PAUSE_FOCUS, /* settings (b22) */
   R_PLAYERS,     /* main (b25) */
@@ -482,6 +583,63 @@ enum {
   R_BT5,
   R_BT6,
   R_BT7,
+  R_CHEATS, /* main: Cheats (runtime/cheats.c; the row is there only with ini cheats=1) */
+  R_CH0,    /* the Cheats page: R_CH0 + i = the i-th cheat of the game's table */
+  R_CH1,
+  R_CH2,
+  R_CH3,
+  R_CH4,
+  R_CH5,
+  R_CH6,
+  R_CH7,
+  R_CH8,
+  R_CH9,
+  R_CH10,
+  R_CH11,
+  R_CH12,
+  R_CH13,
+  R_CH14,
+  R_CH15,
+  R_CH16,
+  R_CH17,
+  R_CH18,
+  R_CH19,
+  R_CH20,
+  R_CH21,
+  R_CH22,
+  R_CH23,
+  R_CH24,
+  R_CH25,
+  R_CH26,
+  R_CH27,
+  R_CH28,
+  R_CH29,
+  R_CH30,
+  R_CH31,
+  R_CH32,
+  R_CH33,
+  R_CH34,
+  R_CH35,
+  R_CH36,
+  R_CH37,
+  R_CH38,
+  R_CH39,
+  R_CLOCK, /* settings: the menu's clock, 12-hour or 24-hour */
+  R_MSENS, /* settings: the mouse's sensitivity and inversion, under R_MOUSE */
+  R_MINV,
+  /* the menu's order of 2026-12-28: Input settings (keyboard and mouse, controller, players), Sound and picture, Settings */
+  R_INPUT,
+  R_KBM,
+  R_PADPAGE,
+  R_KEYBINDS,
+  R_PADBINDS,
+  R_HSOUND, /* headings: never the chosen row (row_is_head) */
+  R_HPICTURE,
+  R_HMOUSE,
+  R_HKEYS,
+  R_HBUTTONS,
+  R_HTUNE,
+  R_RESTART, /* main: before Quit; asks on the Quit page (g_restart_ask) */
   R_CBIND
 }; /* controls: reset; R_CBIND + i = bind_edit.h action i (last) */
 enum { ROWS_MAX = 48 };
@@ -510,9 +668,17 @@ static int bt_switch(void) {
   return on;
 }
 static int bt_page_on(void) { return bt_switch() && g_bt_avail > 0; }
+static int g_bt_batt[BT_ROWS]; /* a connected controller's battery, percent; -1: the kernel has none for it */
 static void bt_snap(void) { /* g_lk held */
   g_bt_n = bt_devices(g_bt, BT_ROWS);
   if(g_bt_n < 0) g_bt_n = 0;
+  for(int i = 0; i < BT_ROWS; i++) {
+    g_bt_batt[i] = -1;
+#ifndef _WIN32
+    PadBattery b;
+    if(i < g_bt_n && g_bt[i].connected && pad_battery_one("/sys", g_bt[i].address, &b)) g_bt_batt[i] = b.percent;
+#endif
+  }
 }
 /* the keyboard's player as it really plays (backend_x11.c kb_player_now): keyboard_player, player 1 past max_players */
 static int kb_player(void) {
@@ -534,34 +700,68 @@ static void tune_first_seat(void) {
     }
   g_tseat = 0;
 }
+/* The bindings page (the look of 2026-12-28): one list in the order of the controller's parts, a heading over each part. A row's
+   place in the list is its index in rows(); the headings are lines of the list only, never chosen */
+typedef struct {
+  int at; /* the first row under it */
+  const char* name;
+} CGroup;
+static const signed char C_ORDER_KB[BE_ACTIONS] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19, 14, 20, 21, 22, 23, 15};
+static const CGroup C_GROUPS_KB[] = {{0, "FACE BUTTONS"}, {4, "SHOULDER BUTTONS"}, {8, "PLUS AND MINUS"},
+                                     {10, "D-PAD"},       {14, "LEFT STICK"},      {19, "RIGHT STICK"}};
+static const CGroup C_GROUPS_PAD[] = {{0, "FACE BUTTONS"}, {4, "SHOULDER BUTTONS"}, {8, "PLUS AND MINUS"}, {10, "D-PAD"}, {14, "STICKS"}};
+static int c_ngroups(void) {
+  return g_ccol ? 5 : 6;
+}
+static const CGroup* c_groups(void) {
+  return g_ccol ? C_GROUPS_PAD : C_GROUPS_KB;
+}
+static int c_action_at(int i) {
+  return g_ccol ? i : C_ORDER_KB[i];
+}
 static int rows(int page, int* r) {
   int n = 0;
   if(page == OVL_PAGE_MAIN) {
     r[n++] = R_RESUME;
-    r[n++] = R_SETTINGS;
+    r[n++] = R_INPUT;
     r[n++] = R_AV;
-    r[n++] = R_CONTROLS;
-    if(backend_players_max() > 0) r[n++] = R_PLAYERS;
-    if(backend_players_max() > 0) r[n++] = R_TUNE;
+    r[n++] = R_SETTINGS;
+    if(cheats_enabled()) r[n++] = R_CHEATS;
     r[n++] = R_SHOT;
+    r[n++] = R_RESTART;
     r[n++] = R_QUIT;
+  } else if(page == OVL_PAGE_INPUT) {
+    r[n++] = R_KBM;
+    if(backend_players_max() > 0) r[n++] = R_PADPAGE;
+    if(backend_players_max() > 0) r[n++] = R_PLAYERS;
+    r[n++] = R_BACK;
+  } else if(page == OVL_PAGE_KBM) {
+    if(backend_mouse_mode_get() >= 0) {
+      r[n++] = R_HMOUSE;
+      r[n++] = R_MOUSE;
+      if(backend_mouse_sens_get() >= 0) r[n++] = R_MSENS;
+      if(backend_mouse_invert_get() >= 0) r[n++] = R_MINV;
+      if(mcam_get_native() >= 0) r[n++] = R_MCAM;
+      r[n++] = R_HKEYS;
+    }
+    r[n++] = R_KEYBINDS;
+    r[n++] = R_BACK;
   } else if(page == OVL_PAGE_SETTINGS) {
-    r[n++] = R_FPS;
-    if(backend_display_mode_get() >= 0)
-      r[n++] = R_DISPLAY;
-    else if(backend_fullscreen_get() >= 0)
-      r[n++] = R_FULLSCREEN;
-    if(backend_mouse_mode_get() >= 0) r[n++] = R_MOUSE;
-    if(mcam_get_native() >= 0) r[n++] = R_MCAM;
     r[n++] = R_PAUSE_PAD;
     r[n++] = R_PAUSE_FOCUS;
+    r[n++] = R_CLOCK;
     r[n++] = R_BACK;
   } else if(page == OVL_PAGE_CONTROLS) {
     /* b43: one kind at a time, as Game Shelf's Controls panel (g_ccol: 1 = the Controller tab, 0 = Keyboard); the sticks' directions
        have keys only */
-    for(int i = 0; i < (g_ccol ? BE_PAD_ACTIONS : BE_ACTIONS); i++) r[n++] = R_CBIND + i;
+    for(int i = 0; i < (g_ccol ? BE_PAD_ACTIONS : BE_ACTIONS); i++) r[n++] = R_CBIND + c_action_at(i);
+    r[n++] = R_CAPPLY; /* the C_TAIL rows under the list, always in view */
+    r[n++] = R_CCANCEL;
     r[n++] = R_CRESET;
     r[n++] = R_BACK;
+  } else if(page == OVL_PAGE_CASK) {
+    r[n++] = R_CASK_YES;
+    r[n++] = R_CASK_NO;
   } else if(page == OVL_PAGE_PLAYERS) {
     int mx = backend_players_max();
     for(int i = 0; i < mx && i < 4; i++) r[n++] = R_PL0 + i;
@@ -574,14 +774,24 @@ static int rows(int page, int* r) {
     for(int i = 0; i < g_bt_n && i < BT_ROWS; i++) r[n++] = R_BT0 + i;
     r[n++] = R_BACK;
   } else if(page == OVL_PAGE_AV) {
+    r[n++] = R_HSOUND;
     r[n++] = R_VOL;
     r[n++] = R_MUTE;
     r[n++] = R_BGA;
+    r[n++] = R_HPICTURE;
+    if(backend_display_mode_get() >= 0)
+      r[n++] = R_DISPLAY;
+    else if(backend_fullscreen_get() >= 0)
+      r[n++] = R_FULLSCREEN;
     r[n++] = R_LIMIT;
     if(vkp_modes()) r[n++] = R_PRESENT; /* Vulkan's window only (the GL path has no say over it) */
+    r[n++] = R_FPS;
     r[n++] = R_BACK;
   } else if(page == OVL_PAGE_TUNE) {
     PadTune t;
+    r[n++] = R_HBUTTONS;
+    r[n++] = R_PADBINDS;
+    r[n++] = R_HTUNE;
     r[n++] = R_TSEAT;
     if(tune_cur(&t)) {
       r[n++] = R_TDZL;
@@ -599,13 +809,26 @@ static int rows(int page, int* r) {
       r[n++] = R_TRESET;
     }
     r[n++] = R_BACK;
+  } else if(page == OVL_PAGE_CHEATS) {
+    for(int i = 0; i < cheats_rows() && n < ROWS_MAX - 1; i++)
+      if(!cheats_row_hidden(i)) r[n++] = R_CH0 + i;
+    r[n++] = R_BACK;
+  } else if(page == OVL_PAGE_CHEATPICK) {
+    for(int i = 0; i < cheats_found() && i < 39 && n < ROWS_MAX - 1; i++) r[n++] = R_CH0 + i;
+    r[n++] = R_BACK;
   } else if(page == OVL_PAGE_QUIT) {
     r[n++] = R_QUIT_NO;
     r[n++] = R_QUIT_YES;
   }
   return n;
 }
+/* Restart game: the Quit page asks, with its own words; Yes ends the game with exit code 85, which tools/run-game answers by starting
+   it again as a new session (a save snapshot, the checked runtime, a new log) */
+static int g_restart_ask;
+volatile int g_restart;
 static const char* row_label(int r) {
+  if(r == R_RESTART) return "Restart game";
+  if(r == R_QUIT_YES && g_restart_ask) return "Restart";
   static const char* L[] = {"Resume",
                             "Settings",
                             "Controls",
@@ -621,6 +844,10 @@ static const char* row_label(int r) {
                             "Keep playing",
                             "Display",
                             "Reset this game's controls",
+                            "Apply",
+                            "Cancel changes",
+                            "Yes",
+                            "No",
                             "Pause when the controller disconnects",
                             "Pause when the window loses focus",
                             "Players",
@@ -657,14 +884,77 @@ static const char* row_label(int r) {
                             "",
                             "",
                             "",
-                            ""};
+                            "",
+                            "Cheats",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "",
+                            "Clock",
+                            "Mouse sensitivity",
+                            "Invert mouse",
+                            "Input settings",
+                            "Keyboard and mouse",
+                            "Controller",
+                            "Key bindings",
+                            "Button bindings",
+                            "SOUND",
+                            "PICTURE",
+                            "MOUSE",
+                            "KEYBOARD",
+                            "BUTTONS",
+                            "TUNING"};
+  if(r == R_CHEATS && cheats_on_count() > 0) {
+    static char lb[32];
+    snprintf(lb, sizeof lb, "Cheats \xc2\xb7 %d on", cheats_on_count());
+    return lb;
+  }
+  if(r >= R_CH0 && r <= R_CH39) return g_page == OVL_PAGE_CHEATPICK ? cheats_found_label(r - R_CH0) : cheats_row_label(r - R_CH0);
   if(r >= R_BT0 && r <= R_BT7) {
     const bt_device* d = &g_bt[r - R_BT0];
     return r - R_BT0 >= g_bt_n ? "" : d->name[0] ? d->name : d->address;
   }
+  if(r == R_CRESET) return g_ccol ? "Reset controller to defaults" : "Reset keyboard to defaults";
   return r >= R_CBIND ? BE_ACTION_LABEL[r - R_CBIND] : L[r];
 }
 static const char* row_value(int r, char* buf, int n) {
+  if(r >= R_CH0 && r <= R_CH39) return g_page == OVL_PAGE_CHEATPICK ? NULL : cheats_row_value(r - R_CH0); /* a found name: chosen, no arrows */
   switch(r) {
     case R_FPS:
       return g_fps_mode == 0   ? "Off"
@@ -688,9 +978,15 @@ static const char* row_value(int r, char* buf, int n) {
       return m == 2 ? "Fullscreen" : m == 1 ? "Borderless window" : "Windowed";
     }
     case R_MOUSE: return backend_mouse_mode_get() ? "On" : "Off";
+    case R_MSENS: snprintf(buf, (size_t)n, "%d%%", backend_mouse_sens_get()); return buf;
+    case R_MINV: {
+      static const char* const INV[4] = {"Off", "Left and right", "Up and down", "Both"};
+      return INV[backend_mouse_invert_get() & 3];
+    }
     case R_MCAM: return mcam_get_native() ? "Direct" : "Like a stick";
     case R_PAUSE_PAD: return g_pause_pad ? "On" : "Off";
     case R_PAUSE_FOCUS: return g_pause_focus ? "On" : "Off";
+    case R_CLOCK: return g_clock24 ? "24-hour" : "12-hour";
     case R_PL0:
     case R_PL1:
     case R_PL2:
@@ -715,6 +1011,10 @@ static const char* row_value(int r, char* buf, int n) {
     case R_BT7: {
       if(r - R_BT0 >= g_bt_n) return NULL;
       const bt_device* d = &g_bt[r - R_BT0];
+      if(!d->busy && d->connected && g_bt_batt[r - R_BT0] >= 0) { /* its battery, as Game Shelf's Add controller shows it */
+        snprintf(buf, (size_t)n, "Connected \xc2\xb7 %d%%", g_bt_batt[r - R_BT0]);
+        return buf;
+      }
       return d->busy        ? "Working\xe2\x80\xa6"
              : d->connected ? "Connected"
              : !d->paired   ? "Ready to pair"
@@ -776,6 +1076,11 @@ static const char* row_value(int r, char* buf, int n) {
   return NULL;
 }
 static const char* row_note(int r) {
+  if(r >= R_CH0 && r <= R_CH39 && g_page == OVL_PAGE_CHEATPICK) return cheats_found_note(r - R_CH0);
+  if(r >= R_CH0 && r <= R_CH39 && g_page == OVL_PAGE_CHEATS && cheats_row_note(r - R_CH0)) return cheats_row_note(r - R_CH0);
+  if(r >= R_CH0 && r <= R_CH39 && g_page == OVL_PAGE_CHEATS && cheats_row_is_give(r - R_CH0)) return "Select it to pick a category, then the thing to get";
+  if(r >= R_CH0 && r <= R_CH39 && g_page == OVL_PAGE_CHEATS && cheats_row_searchable(r - R_CH0))
+    return "Select it to choose from the list or search by name";
   if(r >= R_BT0 && r <= R_BT7 && r - R_BT0 < g_bt_n) {
     const bt_device* d = &g_bt[r - R_BT0];
     return d->busy                         ? "One moment\xe2\x80\xa6"
@@ -792,8 +1097,14 @@ static const char* row_note(int r) {
              : g_why == WHY_PAD_BACK ? "Your controller is back"
              : g_why == WHY_ASK      ? "The game gets the players connected now"
                                      : "Back to the game";
-    case R_SETTINGS: return "Overlay, screen, mouse, pausing";
-    case R_AV: return "Volume, frame-rate limit, vsync";
+    case R_SETTINGS: return "Pausing, the clock";
+    case R_AV: return "Volume, display, frame rate";
+    case R_INPUT: return backend_players_max() > 0 ? "Keyboard, mouse, controllers, players" : "Keyboard and mouse";
+    case R_KBM: return backend_mouse_mode_get() >= 0 ? "Mouse camera, key bindings" : "Key bindings";
+    case R_PADPAGE: return "Button bindings, dead zones, rumble, motion";
+    case R_KEYBINDS: return "Which key does what. Fixed: Esc menu, F2 frees the mouse, F3 screenshot, F11 fullscreen";
+    case R_PADBINDS: return "Which button does what";
+    case R_CHEATS: return cheats_rows() ? "A save made with cheats on keeps what they changed" : "This game has no cheats table for its version";
     case R_VOL: return "Left and right change it by 10%";
     case R_MUTE: return "This game only, not your computer";
     case R_BGA: return "While another window has the focus";
@@ -808,11 +1119,14 @@ static const char* row_note(int r) {
     case R_SHOT: return "Saved in the captures folder, without this menu";
 #endif
     case R_QUIT: return "Progress since your last save is lost";
+    case R_RESTART: return "Closes the game and starts it again. Progress since your last save is lost";
     case R_FPS: return "F6 switches it in game too";
     case R_LIMIT: return "F4 switches it in game too";
     case R_FULLSCREEN: return "F11 or Alt+Enter in game";
     case R_DISPLAY: return "F11 or Alt+Enter turns fullscreen on and off";
     case R_MOUSE: return "Click the game to capture the mouse, F2 lets it go";
+    case R_MSENS: return profile_str("mouse_hint", "Left and right change it by 10%");
+    case R_MINV: return profile_str("mouse_hint", "Which way the camera turns when the mouse moves");
     case R_MCAM: return "Direct: the mouse turns the camera itself";
     case R_PAUSE_PAD: return "After 3 seconds without it";
     case R_PAUSE_FOCUS: return "When you switch to another window";
@@ -845,7 +1159,9 @@ static const char* row_note(int r) {
 
 extern int g_frames;
 static volatile int g_ft_reset; /* back from a pause: the frame times start over (the pause is no frame time) */
+static int c_ask(int closing);
 static void menu_close(uint64_t held) {
+  if(c_ask(1)) return; /* the Controls page has changes not applied: the question first */
   g_cap = 0;
   g_tlive = 0;
   g_ft_reset = 1;
@@ -870,12 +1186,42 @@ static void bind_load(void) {
   if(!g_b_layout[0]) snprintf(g_b_layout, sizeof g_b_layout, "switch");
   ini_copy("button_map", "", g_b_bmap, sizeof g_b_bmap);
   ini_copy("key_map", "", g_b_kmap, sizeof g_b_kmap);
+  snprintf(g_s_bmap, sizeof g_s_bmap, "%s", g_b_bmap);
+  snprintf(g_s_kmap, sizeof g_s_kmap, "%s", g_b_kmap);
 }
 /* a new value: kept in the game's ini (Game Shelf takes it as this game's own controls when the game ends) and used at once */
 static void bind_store(const char* k, const char* v) {
   ini_set(k, v);
   backend_ini(k, v);
   LOG("overlay: %s=%s\n", k, v);
+}
+/* changes on the page that Apply has not taken yet */
+static int c_pending(void) {
+  return strcmp(g_b_bmap, g_s_bmap) || strcmp(g_b_kmap, g_s_kmap);
+}
+static void c_apply(void) {
+  if(strcmp(g_b_bmap, g_s_bmap)) bind_store("button_map", g_b_bmap);
+  if(strcmp(g_b_kmap, g_s_kmap)) bind_store("key_map", g_b_kmap);
+  snprintf(g_s_bmap, sizeof g_s_bmap, "%s", g_b_bmap);
+  snprintf(g_s_kmap, sizeof g_s_kmap, "%s", g_b_kmap);
+}
+static void c_drop(void) {
+  snprintf(g_b_bmap, sizeof g_b_bmap, "%s", g_s_bmap);
+  snprintf(g_b_kmap, sizeof g_b_kmap, "%s", g_s_kmap);
+}
+/* leaving the Controls page (closing = with the whole menu) with changes not applied: the question page instead -> 1 */
+static int c_ask(int closing) {
+  if(g_mode != M_MENU || g_page != OVL_PAGE_CONTROLS || !c_pending()) return 0;
+  if(g_cap) {
+    if(g_cap == 3) backend_player_claim(-1);
+    g_cap = 0;
+    g_cap_release = 1;
+  }
+  g_cask_close = closing;
+  g_page = OVL_PAGE_CASK;
+  g_sel[g_page] = 0;
+  changed();
+  return 1;
 }
 static void cap_stop(void) {
   if(g_cap == 3) backend_player_claim(-1);
@@ -928,17 +1274,29 @@ static void cap_key(const char* name) { /* g_lk held */
       while(*p == ' ') p++;
     }
   }
-  if(!be_key_bind(g_b_kmap, a, name, out, sizeof out)) {
+  /* several keys per action (2026-12-28): a new key is added to the action, a key it already has is taken off */
+  char t[160], had[8];
+  int more = be_keys_of(g_b_kmap, a, had, sizeof had) > 0, rc = be_key_bind(g_b_kmap, a, name, out, sizeof out);
+  if(!rc) {
     toast("That key can't be used");
     return;
   }
+  if(rc == 3) {
+    snprintf(t, sizeof t, "%s already has %d keys: press one of them to take it off first", BE_ACTION_LABEL[a], BE_KEYS_MAX);
+    toast(t);
+    return;
+  }
   snprintf(g_b_kmap, sizeof g_b_kmap, "%s", out);
-  bind_store("key_map", out);
-  char t[96];
-  if(was[0])
-    snprintf(t, sizeof t, "%s is now %s (taken from %s)", BE_ACTION_LABEL[a], be_key_label(name, lab, sizeof lab), was);
+  be_key_label(name, lab, sizeof lab);
+  if(rc == 2)
+    snprintf(t, sizeof t, "%s no longer does %s", lab, BE_ACTION_LABEL[a]);
+  else if(was[0])
+    snprintf(t, sizeof t, "%s %s %s (taken from %s)", more ? lab : BE_ACTION_LABEL[a], more ? "now does" : "is now",
+             more ? BE_ACTION_LABEL[a] : lab, was);
+  else if(more)
+    snprintf(t, sizeof t, "%s now does %s too", lab, BE_ACTION_LABEL[a]);
   else
-    snprintf(t, sizeof t, "%s is now %s", BE_ACTION_LABEL[a], be_key_label(name, lab, sizeof lab));
+    snprintf(t, sizeof t, "%s is now %s", BE_ACTION_LABEL[a], lab);
   toast(t);
   cap_stop();
 }
@@ -957,7 +1315,6 @@ static void cap_button(int ph) { /* g_lk held: physical bit 0..15 or 48 + extra 
     return;
   }
   snprintf(g_b_bmap, sizeof g_b_bmap, "%s", out);
-  bind_store("button_map", out);
   char t[128];
   if(ph >= 16)
     snprintf(t, sizeof t, "%s %s %s", be_pad_label(g_b_layout, ph),
@@ -973,61 +1330,70 @@ static void cap_button(int ph) { /* g_lk held: physical bit 0..15 or 48 + extra 
   toast(t);
   cap_stop();
 }
+/* the open tab only, as Game Shelf's two reset buttons; kept by Apply like any other change */
 static void bind_reset(void) {
-  g_b_bmap[0] = g_b_kmap[0] = 0;
-  bind_store("button_map", "");
-  bind_store("key_map", "");
-  toast("This game's controls are back to the defaults");
+  if(g_ccol)
+    g_b_bmap[0] = 0;
+  else
+    g_b_kmap[0] = 0;
+  toast(!c_pending() ? (g_ccol ? "The controller buttons are the defaults already" : "The keyboard keys are the defaults already")
+        : g_ccol     ? "The controller buttons are back to the defaults: choose Apply to keep them"
+                     : "The keyboard keys are back to the defaults: choose Apply to keep them");
 }
 /* b43, the Controls page's layout: the actions of the open tab in two columns, row by row (action i is in line i / 2, column i % 2),
    then Reset and Back on lines of their own. The page scrolls by lines */
 static int c_na(void) {
   return g_ccol ? BE_PAD_ACTIONS : BE_ACTIONS;
 }
+/* the list's line of row i: the rows before it and the headings down to its own */
 static int c_line(int i) {
-  int na = c_na();
-  return i < na ? i / 2 : (na + 1) / 2 + (i - na);
+  int l = i;
+  for(int g = 0; g < c_ngroups(); g++)
+    if(c_groups()[g].at <= i) l++;
+  return l;
 }
-static int c_lines(void) {
-  return (c_na() + 1) / 2 + 2;
+enum { C_TAIL = 4 }; /* Apply, Cancel, Reset, Back: the bar under the list, they do not scroll with it */
+static int c_glines(void) { /* the lines of the list */
+  return c_na() + c_ngroups();
 }
-/* keeps the selected row of the Controls page in view */
-static void cscroll_follow(void) {
-  int s = c_line(g_sel[OVL_PAGE_CONTROLS]), v = g_cvis < 3 ? 3 : g_cvis, n = c_lines();
-  if(s < g_cscroll) g_cscroll = s;
-  if(s >= g_cscroll + v) g_cscroll = s - v + 1;
-  if(g_cscroll > n - v) g_cscroll = n - v;
+static int c_gvis(void) { /* the list's lines in view */
+  int n = c_glines();
+  return g_cvis > n ? n : g_cvis < 1 ? 1 : g_cvis;
+}
+static void cscroll_clamp(void) {
+  if(g_cscroll > c_glines() - c_gvis()) g_cscroll = c_glines() - c_gvis();
   if(g_cscroll < 0) g_cscroll = 0;
 }
-/* the other tab: the same action stays selected where the tab has it (Reset and Back stay Reset and Back) */
-static void ctab_set(int kind) {
-  int old = c_na(), *s = &g_sel[OVL_PAGE_CONTROLS];
-  if(g_ccol == (kind != 0)) return;
-  g_ccol = kind != 0;
-  int na = c_na();
-  if(*s >= old)
-    *s = na + (*s - old);
-  else if(*s >= na)
-    *s = na - 1;
-  cscroll_follow();
+/* keeps the selected row of the bindings page in view, with its heading when it is the first under it */
+static void cscroll_follow(void) {
+  int i = g_sel[OVL_PAGE_CONTROLS], v = c_gvis();
+  if(i < c_na()) { /* (the bar under the list is always in view) */
+    int l = c_line(i), first = l;
+    for(int g = 0; g < c_ngroups(); g++)
+      if(c_groups()[g].at == i) first = l - 1;
+    if(first < g_cscroll) g_cscroll = first;
+    if(l >= g_cscroll + v) g_cscroll = l - v + 1;
+  }
+  cscroll_clamp();
 }
-/* up 1, down 2, left 3, right 4 on the two-column list */
+/* up 1, down 2, left 3, right 4: the list is one column; the bar under it reads Back, Reset, Cancel, Apply from the left
+   (rows na + 3, na + 2, na + 1, na) */
 static void cnav(int dir) {
   int na = c_na(), *s = &g_sel[OVL_PAGE_CONTROLS];
-  if(*s > na + 1) *s = na + 1;
+  if(*s > na + C_TAIL - 1) *s = na + C_TAIL - 1;
   if(*s < na) {
     if(dir == 1)
-      *s = *s >= 2 ? *s - 2 : na + 1; /* (from the first line up: round to Back) */
+      *s = *s > 0 ? *s - 1 : na;
     else if(dir == 2)
-      *s = *s + 2 < na ? *s + 2 : na;
-    else if(dir == 3 && (*s & 1))
-      --*s;
-    else if(dir == 4 && !(*s & 1) && *s + 1 < na)
-      ++*s;
+      *s = *s + 1 < na ? *s + 1 : na; /* past the last row: Apply */
   } else if(dir == 1)
-    *s = *s == na ? ((na - 1) / 2) * 2 : na;
+    *s = na - 1;
   else if(dir == 2)
-    *s = *s == na ? na + 1 : 0;
+    *s = 0;
+  else if(dir == 3 && *s < na + C_TAIL - 1)
+    ++*s;
+  else if(dir == 4 && *s > na)
+    --*s;
   cscroll_follow();
 }
 int ovl_capturing(void) {
@@ -1045,7 +1411,56 @@ void ovl_capture_key(const char* name) {
 }
 
 /* a row's value one step left (-1) or right (+1); settings take effect at once and are kept in the ini */
+/* the scrolling list of a pick cheat's page: moving past its last (first) shown row scrolls it instead -> 1 the move is done */
+static int pick_scroll(int dir) {
+  if(g_page != OVL_PAGE_CHEATPICK || !cheats_found_scrolls()) return 0;
+  int s = g_sel[g_page], first = cheats_found_scrolls(), last = cheats_found() - 1;
+  if(dir > 0 && s == last && last >= first) return cheats_found_scroll(1);
+  if(dir < 0 && s == first && last >= first) return cheats_found_scroll(-1);
+  return 0;
+}
+/* a heading of the Cheats page is a row that is never the chosen one: the selection steps over it */
+static int rows(int page, int* r);
+static int row_is_head(int r) {
+  if(r >= R_HSOUND && r <= R_HTUNE) return 1;
+  return g_page == OVL_PAGE_CHEATS && r >= R_CH0 && r <= R_CH39 && cheats_row_kind(r - R_CH0) == 2;
+}
+/* where Back and Esc lead */
+static int page_parent(int page) {
+  switch(page) {
+    case OVL_PAGE_PAIR: return OVL_PAGE_PLAYERS;
+    case OVL_PAGE_CHEATPICK: return OVL_PAGE_CHEATS;
+    case OVL_PAGE_CONTROLS:
+    case OVL_PAGE_CASK: return g_ccol ? OVL_PAGE_TUNE : OVL_PAGE_KBM;
+    case OVL_PAGE_KBM:
+    case OVL_PAGE_TUNE: return OVL_PAGE_INPUT;
+    case OVL_PAGE_PLAYERS: return g_why == WHY_ASK ? OVL_PAGE_MAIN : OVL_PAGE_INPUT; /* (the game's own prompt opened it: no way through the menu) */
+    default: return OVL_PAGE_MAIN;
+  }
+}
+/* a row that opens a page of its own: an arrow at its right */
+static int row_opens(int r) {
+  return r == R_INPUT || r == R_AV || r == R_SETTINGS || r == R_CHEATS || r == R_KBM || r == R_PADPAGE || r == R_PLAYERS || r == R_KEYBINDS ||
+         r == R_PADBINDS || r == R_PAIR;
+}
+static void sel_skip(int dir) {
+  int r[ROWS_MAX], n = rows(g_page, r);
+  int* s = &g_sel[g_page];
+  if(n <= 0) return;
+  if(*s >= n) *s = n - 1;
+  for(int k = 0; k < n && row_is_head(r[*s]); k++) *s = (*s + (dir < 0 ? n - 1 : 1)) % n;
+}
 static void row_change(int r, int d) {
+  if(r >= R_CH0 && r <= R_CH39) {
+    if(g_page != OVL_PAGE_CHEATPICK && !cheats_row_searchable(r - R_CH0)) { /* (a long pick list changes on its own page only) */
+      cheats_row_change(r - R_CH0, d);
+      const char* said = cheats_notice();
+      if(said[0]) toast(said);
+      if(cheats_asking()) { g_page = OVL_PAGE_CHEATPICK; g_sel[OVL_PAGE_CHEATPICK] = 0; } /* the first cheat of this game: asked once */
+    }
+    changed();
+    return;
+  }
   switch(r) {
     case R_FPS: set_fps_mode(FPS_ORDER[(fps_pos(g_fps_mode) + d + 5) % 5]); break;
     case R_LIMIT: {
@@ -1068,6 +1483,23 @@ static void row_change(int r, int d) {
       int on = !backend_mouse_mode_get();
       backend_mouse_mode_set(on);
       ini_set("mouse_right_stick", on ? "1" : "0");
+      break;
+    }
+    case R_MSENS: {
+      int x = backend_mouse_sens_get() + d * 10;
+      x = x < 10 ? 10 : x > 500 ? 500 : x;
+      backend_mouse_sens_set(x);
+      char v[8];
+      snprintf(v, sizeof v, "%d.%02d", x / 100, x % 100);
+      ini_set("mouse_sensitivity", v);
+      break;
+    }
+    case R_MINV: {
+      int x = (backend_mouse_invert_get() + (d < 0 ? 3 : 1)) & 3;
+      backend_mouse_invert_set(x);
+      char v[4];
+      snprintf(v, sizeof v, "%d", x);
+      ini_set("mouse_invert", v);
       break;
     }
     case R_MCAM: {
@@ -1130,6 +1562,10 @@ static void row_change(int r, int d) {
       g_pause_pad = !g_pause_pad;
       ini_set("pause_on_disconnect", g_pause_pad ? "1" : "0");
       break;
+    case R_CLOCK:
+      g_clock24 = !g_clock24;
+      ini_set("clock_24h", g_clock24 ? "1" : "0");
+      break;
     case R_PAUSE_FOCUS:
       g_pause_focus = !g_pause_focus;
       ini_set("pause_on_focus_loss", g_pause_focus ? "1" : "0");
@@ -1180,25 +1616,145 @@ static void row_change(int r, int d) {
   }
   changed();
 }
+/* the keyboard, opened from the Cheats page to search a long list: the menu comes back with the names found (the game stays held) */
+static void search_thread(void* a) {
+  (void)a;
+  while(!g_kb_done && !g_quit) plat_sleep_ns(5000000);
+  lk();
+  int ok = g_kb_done == 1, k = 0, row = g_search_row;
+  for(int i = 0; ok && i < g_kb_len && k < (int)sizeof g_search_text - 1; i++)
+    if(g_kb_text[i] >= 32 && g_kb_text[i] < 127) g_search_text[k++] = (char)g_kb_text[i];
+  g_search_text[k] = 0;
+  while(k > 0 && g_search_text[k - 1] == ' ') g_search_text[--k] = 0;
+  if(g_kb_qty) { /* "how many": the list page it came from is still there */
+    int q = atoi(g_search_text), mx = cheats_qty_max(), bad = ok && k && q < 1;
+    g_kb_qty = 0;
+    if(ok && !bad) cheats_qty_give(k ? (q > mx ? mx : q) : 0);
+    else cheats_qty_cancel();
+    g_ft_reset = 1;
+    g_page = OVL_PAGE_CHEATPICK;
+    g_mode = M_MENU;
+    g_search_row = -1;
+    ulk();
+    const char* said = cheats_notice();
+    if(bad) toast("Type a number");
+    else if(ok && said[0]) toast(said);
+    changed();
+    return;
+  }
+  int n = ok && row >= 0 ? (g_kb_exact ? cheats_search_exact(row, g_search_text) : cheats_search(row, g_search_text)) : 0;
+  g_kb_exact = 0;
+  g_ft_reset = 1;
+  g_page = (ok && n) || cheats_found_scrolls() ? OVL_PAGE_CHEATPICK : OVL_PAGE_CHEATS; /* a pick cheat's page stays, also when the search was cancelled */
+  g_mode = M_MENU; /* the menu first, then the search is over: the game stays held all the way (game_held) */
+  g_search_row = -1;
+  if(ok && n) g_sel[OVL_PAGE_CHEATPICK] = cheats_found_scrolls() && cheats_found() > 2 ? 2 : 0;
+  ulk();
+  const char* said2 = cheats_notice();
+  if(said2[0]) toast(said2);
+  else if(ok && !n) toast("No name has that text");
+  else if(ok && cheats_found_more()) toast("More names match: search again with more letters");
+  LOG("overlay: cheat search \"%s\": %d names\n", g_search_text, n);
+  changed();
+}
+static void search_open(int row) { g_kb_qty = g_kb_exact = 0; g_sugg_n = 0; /* (the menu's lock is held by the caller's caller? no: called from row_activate, as the other rows) */
+  g_search_row = row;
+  g_kb_max = 16;
+  g_kb_len = g_kb_caret = 0;
+  g_kb_shift = 0;
+  g_kb_row = 1;
+  g_kb_col = 0;
+  g_kb_done = 0;
+  g_mode = M_KEYS;
+  g_open_ns = plat_ns();
+  plat_thread(search_thread, NULL, 1u << 20);
+  changed();
+}
+static void search_open(int row);
+/* a stackable thing was chosen: the keyboard asks how many (empty = as many as can be carried) */
+static void qty_open(int row) {
+  search_open(row);
+  g_kb_qty = 1;
+  g_kb_max = 4;
+  g_kb_row = 0; /* the digits */
+}
 static void row_activate(int r, uint64_t held) {
+  if(r >= R_CH0 && r <= R_CH39) {
+    if(g_page == OVL_PAGE_CHEATPICK) {
+      int rc = cheats_found_take(r - R_CH0);
+      const char* said = cheats_notice();
+      if(said[0]) toast(said);
+      if(rc == 2) { search_open(cheats_found_row()); return; }
+      if(rc == 3) { qty_open(cheats_found_row()); return; }
+      if(rc == 0) g_page = OVL_PAGE_CHEATS;
+      else if(g_sel[OVL_PAGE_CHEATPICK] >= cheats_found() || !said[0]) g_sel[OVL_PAGE_CHEATPICK] = 0; /* a new list: from its top; a given thing: stay on it */
+      { int ps = cheats_found_sel(); if(rc && ps >= 0) g_sel[OVL_PAGE_CHEATPICK] = ps; } /* a pick cheat's lists: on the opened list's first name, on the chosen name */
+      changed();
+    } else if(cheats_row_is_give(r - R_CH0)) {
+      if(cheats_give_open(r - R_CH0)) { g_page = OVL_PAGE_CHEATPICK; g_sel[OVL_PAGE_CHEATPICK] = 0; }
+      changed();
+    } else if(cheats_row_searchable(r - R_CH0)) { /* a long pick list: its own page (switch, search, the whole list) */
+      if(cheats_give_open(r - R_CH0)) { g_page = OVL_PAGE_CHEATPICK; g_sel[OVL_PAGE_CHEATPICK] = 0; }
+      changed();
+    }
+    else
+      row_change(r, 1);
+    return;
+  }
   switch(r) {
     case R_RESUME: menu_close(held); break;
     case R_SETTINGS:
       g_page = OVL_PAGE_SETTINGS;
       g_sel[g_page] = 0;
       break;
+    case R_INPUT:
+    case R_KBM:
     case R_AV:
-      g_page = OVL_PAGE_AV;
+      g_page = r == R_INPUT ? OVL_PAGE_INPUT : r == R_KBM ? OVL_PAGE_KBM : OVL_PAGE_AV;
       g_sel[g_page] = 0;
+      sel_skip(1); /* past the first heading */
+      break;
+    case R_CHEATS:
+      g_page = OVL_PAGE_CHEATS;
+      g_sel[g_page] = 0;
+      sel_skip(1); /* past the first heading */
       break;
     case R_CONTROLS:
+    case R_KEYBINDS:
+    case R_PADBINDS:
       g_page = OVL_PAGE_CONTROLS;
-      g_ccol = g_last_pad != 0; /* opens on the tab of what is in your hands */
+      g_ccol = r == R_CONTROLS ? g_last_pad != 0 : r == R_PADBINDS; /* one kind a page: the keyboard's keys or the controller's buttons */
       g_sel[g_page] = 0;
       g_cscroll = 0;
       bind_load();
       break;
     case R_CRESET: bind_reset(); break;
+    case R_CAPPLY:
+      if(!c_pending()) {
+        toast("Nothing to apply: no control was changed");
+        break;
+      }
+      c_apply();
+      toast("Applied: the game uses these controls now");
+      break;
+    case R_CCANCEL:
+      if(!c_pending()) {
+        toast("Nothing to cancel: no control was changed");
+        break;
+      }
+      c_drop();
+      toast("Changes dropped: the controls are as they were");
+      break;
+    case R_CASK_YES:
+    case R_CASK_NO:
+      if(r == R_CASK_YES)
+        c_apply();
+      else
+        c_drop();
+      toast(r == R_CASK_YES ? "Applied: the game uses these controls now" : "Changes dropped: the controls are as they were");
+      g_page = page_parent(OVL_PAGE_CASK);
+      if(g_cask_close) menu_close(held);
+      break;
     case R_PLAYERS:
       g_page = OVL_PAGE_PLAYERS;
       g_sel[g_page] = 0;
@@ -1243,8 +1799,10 @@ static void row_activate(int r, uint64_t held) {
       break;
     }
     case R_TUNE:
+    case R_PADPAGE:
       g_page = OVL_PAGE_TUNE;
       g_sel[g_page] = 0;
+      sel_skip(1);
       tune_first_seat();
       break;
     case R_TLIVE: { /* starts the test; the live overlay's End live test button (a click on this row) ends it */
@@ -1281,15 +1839,21 @@ static void row_activate(int r, uint64_t held) {
       g_shot_in = 3;
       break;
     case R_QUIT:
+    case R_RESTART:
+      g_restart_ask = r == R_RESTART;
       g_page = OVL_PAGE_QUIT;
       g_sel[g_page] = 0;
       break;
     case R_QUIT_YES:
-      LOG("overlay: quit from the pause menu\n");
+      LOG("overlay: %s from the pause menu\n", g_restart_ask ? "restart" : "quit");
+      g_restart = g_restart_ask;
       g_quit = 1;
       break;
     case R_QUIT_NO: menu_close(held); break; /* "Keep playing": straight back to the game */
-    case R_BACK: g_page = g_page == OVL_PAGE_PAIR ? OVL_PAGE_PLAYERS : OVL_PAGE_MAIN; break;
+    case R_BACK:
+      if(g_page == OVL_PAGE_CHEATPICK && cheats_found_back()) { int ps = cheats_found_sel(); g_sel[OVL_PAGE_CHEATPICK] = ps >= 0 ? ps : 0; break; }
+      if(c_ask(0)) break;
+      g_page = page_parent(g_page); break;
     default:
       if(r >= R_CBIND) {
         cap_start(r - R_CBIND, g_ccol);
@@ -1313,7 +1877,10 @@ static void menu_back(uint64_t held) {
   if(g_page == OVL_PAGE_MAIN)
     menu_close(held);
   else {
-    g_page = g_page == OVL_PAGE_PAIR ? OVL_PAGE_PLAYERS : OVL_PAGE_MAIN;
+    if(g_page == OVL_PAGE_CHEATPICK && cheats_found_back()) { int ps = cheats_found_sel(); g_sel[OVL_PAGE_CHEATPICK] = ps >= 0 ? ps : 0; }
+    else if(c_ask(0)) return;
+    else if(g_page == OVL_PAGE_CASK) g_page = OVL_PAGE_CONTROLS; /* Esc on the question: back to the page, the changes still there */
+    else g_page = page_parent(g_page);
     changed();
   }
 }
@@ -1325,6 +1892,7 @@ void ovl_menu(int page) {
     g_mode = M_MENU;
     g_open_ns = plat_ns();
     g_why = WHY_NONE;
+    g_menu_seat = -1;
     for(int i = 0; i < OVL_PAGES; i++) g_sel[i] = 0;
     LOG("overlay: pause menu, the game waits (frame %d)\n", g_frames);
     backend_overlay_opened();
@@ -1349,6 +1917,11 @@ void ovl_fps_cycle(void) {
   ulk();
 }
 void ovl_home(void) {
+  g_home_seat = -1;
+  g_home_req = 1;
+}
+void ovl_home_seat(int seat) {
+  g_home_seat = seat;
   g_home_req = 1;
 }
 void ovl_controller(int connected) {
@@ -1431,6 +2004,16 @@ static void kb_delete(void) {
   }
 }
 static void kb_press(void) { /* the selected key */
+  if(g_kb_row < 0) { /* a name of the strip: it becomes the text and the search is that name */
+    if(g_kb_col >= 0 && g_kb_col < g_sugg_n) {
+      int k = 0;
+      for(const char* c = g_sugg[g_kb_col]; *c && k < 63; c++) g_kb_text[k++] = (unsigned char)*c;
+      g_kb_len = g_kb_caret = k;
+      g_kb_exact = 1;
+      g_kb_done = 1;
+    }
+    return;
+  }
   if(g_kb_row < KB_BOTTOM) {
     kb_insert((unsigned char)KB_ROWS[g_kb_shift ? 1 : 0][g_kb_row][g_kb_col]);
     if(g_kb_shift == 1) g_kb_shift = 0;
@@ -1454,15 +2037,26 @@ int ovl_key(int key, uint32_t ch) {
   g_last_pad = 0;
   if(g_mode == M_KEYS) {
     switch(key) {
-      case OVK_ENTER: g_kb_done = 1; break;
+      case OVK_ENTER:
+        if(g_kb_row < 0) kb_press(); /* a highlighted name of the strip */
+        else g_kb_done = 1;
+        break;
+      case OVK_UP: /* onto the strip of names (Down leaves it) */
+        if(g_sugg_n > 0 && g_kb_row >= 0) g_kb_row = -1, g_kb_col = 0;
+        break;
+      case OVK_DOWN:
+        if(g_kb_row < 0) g_kb_row = 1, g_kb_col = 0;
+        break;
       case OVK_ESC: g_kb_done = 2; break;
       case OVK_BACK: kb_backspace(); break;
       case OVK_DEL: kb_delete(); break;
       case OVK_LEFT:
-        if(g_kb_caret > 0) g_kb_caret--;
+        if(g_kb_row < 0 && g_sugg_n > 0) g_kb_col = (g_kb_col + g_sugg_n - 1) % g_sugg_n;
+        else if(g_kb_caret > 0) g_kb_caret--;
         break;
       case OVK_RIGHT:
-        if(g_kb_caret < g_kb_len) g_kb_caret++;
+        if(g_kb_row < 0 && g_sugg_n > 0) g_kb_col = (g_kb_col + 1) % g_sugg_n;
+        else if(g_kb_caret < g_kb_len) g_kb_caret++;
         break;
       case OVK_HOME: g_kb_caret = 0; break;
       case OVK_END: g_kb_caret = g_kb_len; break;
@@ -1483,7 +2077,7 @@ int ovl_key(int key, uint32_t ch) {
     } /* waiting for a button: Esc cancels */
     if(g_page == OVL_PAGE_CONTROLS && (key == OVK_LEFT || key == OVK_RIGHT || key == OVK_UP || key == OVK_DOWN || key == OVK_TAB)) {
       if(key == OVK_TAB)
-        ctab_set(!g_ccol);
+        cnav(2); /* (one kind a page since 2026-12-28: Tab steps down, as on the other pages) */
       else
         cnav(key == OVK_UP ? 1 : key == OVK_DOWN ? 2 : key == OVK_LEFT ? 3 : 4);
       g_mouse = 0;
@@ -1492,17 +2086,21 @@ int ovl_key(int key, uint32_t ch) {
       return 1;
     }
     switch(key) {
-      case OVK_UP: *s = (*s + n - 1) % n; break;
+      case OVK_UP:
+        if(pick_scroll(-1)) break;
+        *s = (*s + n - 1) % n; sel_skip(-1); break;
       case OVK_DOWN:
-      case OVK_TAB: *s = (*s + 1) % n; break;
+      case OVK_TAB:
+        if(pick_scroll(1)) break;
+        *s = (*s + 1) % n; sel_skip(1); break;
       case OVK_LEFT:
-        if(g_page == OVL_PAGE_QUIT)
+        if(PAGE_YN(g_page))
           *s = 0;
         else
           row_change(r[*s], -1);
         break;
       case OVK_RIGHT:
-        if(g_page == OVL_PAGE_QUIT)
+        if(PAGE_YN(g_page))
           *s = 1;
         else
           row_change(r[*s], 1);
@@ -1580,7 +2178,7 @@ static void script_step(uint64_t* b) {
   memcpy(a, c, n);
   a[n] = 0;
   sp = e ? e + 1 : NULL;
-  LOG("overlay: script %s\n", a);
+  LOG("overlay: script %s (keys %d: row %d col %d, names %d)\n", a, g_mode == M_KEYS, g_kb_row, g_kb_col, g_sugg_n);
   if(!strcmp(a, "menu"))
     ovl_menu(OVL_PAGE_MAIN);
   else if(!strcmp(a, "controls"))
@@ -1632,6 +2230,41 @@ static void script_step(uint64_t* b) {
   } /* canvas pixels */
 }
 
+/* A controller's battery running low is said once, in a note that goes by itself (in the game or over the menu): when it gets low,
+   and again only after it was charged or 10 minutes later for a controller that reconnects. Looked at once a second (the backend reads
+   the kernel every 20 s), from 8 s after the start. SWR_BATTERY_NOTE=0 turns it off; unset, SWR_FIRST_PLAY_NOTE=0 does too (the
+   checks set that one so a picture never has a note in it) */
+static void battery_watch(void) {
+  static int off = -1, was_low[SWR_OVL_PLAYERS];
+  static uint64_t next, said[SWR_OVL_PLAYERS];
+  if(off < 0) {
+    const char* e = getenv("SWR_BATTERY_NOTE");
+    const char* f = getenv("SWR_FIRST_PLAY_NOTE");
+    off = e && *e ? *e == '0' : f && *f == '0'; /* (SWR_BATTERY_NOTE=1 keeps it on in a check: the note's own test) */
+  }
+  uint64_t now = plat_ns();
+  if(off || now < next || !g_ready || now - g_t_start < 8000000000ull) return; /* (not over the start-up screen) */
+  next = now + 1000000000ull;
+  for(int s = 0; s < SWR_OVL_PLAYERS; s++) {
+    int pct = -1, chg = 0, low = 0;
+    low = backend_pad_battery(s, &pct, &chg, &low) && low;
+    if(low && !was_low[s] && (!said[s] || now - said[s] >= 600000000000ull)) {
+      char m[96], nm[64];
+      int many = 0;
+      for(int i = 0; i < SWR_OVL_PLAYERS; i++) many += backend_player_name(i, nm, sizeof nm);
+      if(many > 1) snprintf(m, sizeof m, "Player %d's controller battery is low (%d%%)", s + 1, pct);
+      else snprintf(m, sizeof m, "Controller battery is low (%d%%)", pct);
+      lk();
+      toast_for(m, 5000000000ull);
+      g_toast_warn = 1;
+      ulk();
+      said[s] = now | 1;
+      LOG("overlay: %s\n", m);
+    }
+    was_low[s] = low;
+  }
+}
+
 #define PB(n) (1ull << (n))
 void ovl_pad(uint64_t* b, int32_t* lx, int32_t* ly, int32_t* rx, int32_t* ry) {
   if(!g_enabled) return;
@@ -1642,10 +2275,14 @@ void ovl_pad(uint64_t* b, int32_t* lx, int32_t* ly, int32_t* rx, int32_t* ry) {
       lk();
       menu_close(*b);
       ulk();
-    } else if(g_mode == M_NONE)
+    } else if(g_mode == M_NONE) {
+      int seat = g_home_seat;
       ovl_menu(OVL_PAGE_MAIN);
+      if(g_mode == M_MENU) g_menu_seat = seat;
+    }
   }
   pause_by_itself();
+  battery_watch();
   if(g_mode == M_NONE) {
     if(g_suppress) {
       g_suppress &= *b;
@@ -1786,15 +2423,34 @@ void ovl_pad(uint64_t* b, int32_t* lx, int32_t* ly, int32_t* rx, int32_t* ry) {
     rep_at = now + 110000000ull;
   }
   rep_dir = dir;
+  { /* the right stick scrolls a pick cheat's list (up PB(21), down PB(23)), a name every 60 ms while it is held */
+    static uint64_t rs_at;
+    int rd = (cur & PB(21)) ? -1 : (cur & PB(23)) ? 1 : 0;
+    if(rd && now >= rs_at && g_mode == M_MENU && g_page == OVL_PAGE_CHEATPICK) {
+      lk();
+      int moved = cheats_found_scrolls() ? cheats_found_scroll(rd) : 0;
+      ulk();
+      rs_at = now + 60000000ull;
+      if(moved) changed();
+    }
+  }
   if(down || fire) {
     lk();
     g_last_pad = 1;
     if(g_mode == M_KEYS) {
-      if(fire == 1)
-        g_kb_row = (g_kb_row + KB_ROWS_N - 1) % KB_ROWS_N;
-      else if(fire == 2)
-        g_kb_row = (g_kb_row + 1) % KB_ROWS_N;
-      else if(fire == 3) {
+      int strip = g_sugg_n > 0; /* the names above the keys are a row of their own (-1), between the bottom row and the top one */
+      if(fire == 1) {
+        if(g_kb_row < 0) g_kb_row = KB_BOTTOM, g_kb_col = 0;
+        else if(g_kb_row == 0 && strip) g_kb_row = -1, g_kb_col = 0;
+        else g_kb_row = (g_kb_row + KB_ROWS_N - 1) % KB_ROWS_N;
+      } else if(fire == 2) {
+        if(g_kb_row < 0) g_kb_row = 0, g_kb_col = 0;
+        else if(g_kb_row == KB_BOTTOM && strip) g_kb_row = -1, g_kb_col = 0;
+        else g_kb_row = (g_kb_row + 1) % KB_ROWS_N;
+      } else if(g_kb_row < 0) {
+        if(strip && fire == 3) g_kb_col = (g_kb_col + g_sugg_n - 1) % g_sugg_n;
+        if(strip && fire == 4) g_kb_col = (g_kb_col + 1) % g_sugg_n;
+      } else if(fire == 3) {
         if(g_kb_row == KB_BOTTOM) {
           int k = g_kb_col * 4 / KB_COLS;
           k = (k + 3) % 4;
@@ -1825,21 +2481,17 @@ void ovl_pad(uint64_t* b, int32_t* lx, int32_t* ly, int32_t* rx, int32_t* ry) {
       int r[ROWS_MAX], n = rows(g_page, r);
       int* s = &g_sel[g_page];
       if(*s >= n) *s = n - 1;
-      if(g_page == OVL_PAGE_QUIT) {
+      if(PAGE_YN(g_page)) {
         if(fire == 3)
           *s = 0;
         else if(fire == 4)
           *s = 1;
       } else if(g_page == OVL_PAGE_CONTROLS) {
         if(fire) cnav(fire);
-        if(down & (PB(6) | PB(7))) { /* L / R: the other tab */
-          ctab_set(!g_ccol);
-          n = rows(g_page, r);
-        }
       } else if(fire == 3 || fire == 4)
         row_change(r[*s], fire == 3 ? -1 : 1);
-      if(fire == 1 && g_page != OVL_PAGE_QUIT && g_page != OVL_PAGE_CONTROLS) *s = (*s + n - 1) % n;
-      if(fire == 2 && g_page != OVL_PAGE_QUIT && g_page != OVL_PAGE_CONTROLS) *s = (*s + 1) % n;
+      if(fire == 1 && !PAGE_YN(g_page) && g_page != OVL_PAGE_CONTROLS && !pick_scroll(-1)) { *s = (*s + n - 1) % n; sel_skip(-1); }
+      if(fire == 2 && !PAGE_YN(g_page) && g_page != OVL_PAGE_CONTROLS && !pick_scroll(1)) { *s = (*s + 1) % n; sel_skip(1); }
       if(down & PB(0))
         row_activate(r[*s], cur);
       else if(down & PB(1))
@@ -1879,11 +2531,14 @@ void ovl_mouse(int x, int y, int ww, int wh, int button, int down) {
     if(h.kind == H_KEY) {
       g_kb_row = h.a;
       g_kb_col = h.b;
+    } else if(h.kind == H_SUGG) {
+      g_kb_row = -1;
+      g_kb_col = h.a;
     } else if(h.kind == H_KBOT) {
       g_kb_row = KB_BOTTOM;
       g_kb_col = (h.a * KB_COLS + 3) / 4;
     }
-    if(button == 1 && (h.kind == H_KEY || h.kind == H_KBOT)) kb_press();
+    if(button == 1 && (h.kind == H_KEY || h.kind == H_KBOT || h.kind == H_SUGG)) kb_press();
     act = 1;
   } else if(g_cap) {
     if(button == 1 || button == 3) {
@@ -1891,7 +2546,7 @@ void ovl_mouse(int x, int y, int ww, int wh, int button, int down) {
       act = 1;
     }
   } else if(button == 0) {
-    if((h.kind == H_ROW || h.kind == H_DEC || h.kind == H_INC || h.kind == H_CELL) && h.a < n) {
+    if((h.kind == H_ROW || h.kind == H_DEC || h.kind == H_INC || h.kind == H_CELL) && h.a < n && !row_is_head(r[h.a])) {
       if(g_sel[g_page] != h.a || (h.kind == H_CELL && g_ccol != h.b)) {
         g_sel[g_page] = h.a;
         if(h.kind == H_CELL) g_ccol = h.b;
@@ -1899,7 +2554,8 @@ void ovl_mouse(int x, int y, int ww, int wh, int button, int down) {
       }
     }
   } else if(button == 1) {
-    if(h.kind == H_ROW && h.a < n) {
+    if(h.kind == H_ROW && h.a < n && row_is_head(r[h.a])) {
+    } else if(h.kind == H_ROW && h.a < n) {
       g_sel[g_page] = h.a;
       row_activate(r[h.a], 0);
     } else if((h.kind == H_DEC || h.kind == H_INC) && h.a < n) {
@@ -1911,8 +2567,7 @@ void ovl_mouse(int x, int y, int ww, int wh, int button, int down) {
       cap_start(r[h.a] - R_CBIND, h.b);
     } else if(h.kind == H_UP || h.kind == H_DOWN) {
       g_cscroll += h.kind == H_UP ? -3 : 3;
-    } else if(h.kind == H_TAB) {
-      ctab_set(h.a);
+      cscroll_clamp();
     }
     act = 1;
   } else if(button == 3) {
@@ -1921,10 +2576,10 @@ void ovl_mouse(int x, int y, int ww, int wh, int button, int down) {
   } else if(button == 4 || button == 5) {
     if(g_page == OVL_PAGE_CONTROLS) {
       g_cscroll += button == 4 ? -1 : 1;
-      int v = g_cvis < 3 ? 3 : g_cvis;
-      if(g_cscroll > c_lines() - v) g_cscroll = c_lines() - v;
-      if(g_cscroll < 0) g_cscroll = 0;
-    } else if(n && g_page != OVL_PAGE_QUIT) {
+      cscroll_clamp();
+    } else if(g_page == OVL_PAGE_CHEATPICK && cheats_found_scrolls()) { /* the wheel scrolls the list, three names a notch */
+      cheats_found_scroll(button == 4 ? -3 : 3);
+    } else if(n && !PAGE_YN(g_page)) {
       int* s = &g_sel[g_page];
       *s = button == 4 ? (*s > 0 ? *s - 1 : 0) : (*s < n - 1 ? *s + 1 : n - 1);
     }
@@ -2003,8 +2658,8 @@ int ovl_text_input(const uint16_t* def, uint16_t* out, int max) {
 }
 
 void swr_ovl_hold(void) {
-  if(g_mode != M_MENU) return;
-  while(g_mode == M_MENU && !g_quit) plat_sleep_ns(4000000);
+  if(!game_held()) return;
+  while(game_held() && !g_quit) plat_sleep_ns(4000000);
 }
 
 /* ------------------------------------------------------------------ drawing: the canvas */
@@ -2153,6 +2808,17 @@ static void rrect(float fx, float fy, float fw, float fh, float rad, uint32_t c)
 static void rrect_line(float x, float y, float w, float h, float rad, float t, uint32_t line, uint32_t fill) {
   rrect(x, y, w, h, rad, line);
   rrect(x + t, y + t, w - 2 * t, h - 2 * t, rad - t > 0 ? rad - t : 0, fill);
+}
+/* a small battery: an outline with its cap on the right, filled as far as it is charged (green on a charger, red when low, amber at a
+   quarter or less) */
+static void battery_glyph(float x, float y, float w, float h, int pct, int charging, int low) {
+  float t = fmaxf(1, h / 8), cap = fmaxf(2, w / 10), bw = w - cap;
+  uint32_t line = low ? 0xffff2a37u : 0xff8a8a92u, fill = charging ? 0xff3ccf7au : low ? 0xffff2a37u : pct <= 25 ? 0xfff5b041u : 0xffc8c8ccu;
+  rrect_line(x, y, bw, h, h / 4, t, line, 0xff1b1b1eu);
+  rrect(x + bw, y + h * 0.3f, cap, h * 0.4f, cap / 2, line);
+  float in = bw - 4 * t, fw = in * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100.0f;
+  if(fw < 2 * t && pct > 0) fw = 2 * t;
+  if(fw > 0) rrect(x + 2 * t, y + 2 * t, fw, h - 4 * t, t, fill);
 }
 /* a soft shadow: rounded rectangles growing outwards, each faint */
 static void shadow(float x, float y, float w, float h, float rad, float spread, float dy, float strength) {
@@ -2724,7 +3390,7 @@ static void draw_menu(int page, int sel, int last_pad, float fade) {
   float x = (CW - w) / 2;
   int r[ROWS_MAX], n = rows(page, r);
   float head = 112 * S, rowh = 62 * S, foot = 64 * S;
-  float body = page == OVL_PAGE_CONTROLS ? controls_body(c_lines()) : page == OVL_PAGE_QUIT ? 176 * S : n * rowh + 20 * S;
+  float body = page == OVL_PAGE_CONTROLS ? controls_body(0) : PAGE_YN(page) ? 176 * S : n * rowh + 20 * S;
   float h = head + body + foot, y = (CH - h) / 2 + (1 - fade) * 24 * S;
   if(page == OVL_PAGE_CONTROLS) y -= 30 * S; /* up a little: the toast's place below */
   if(y < 20 * S) y = 20 * S;
@@ -2734,14 +3400,18 @@ static void draw_menu(int page, int sel, int last_pad, float fade) {
   char askb[64];
   snprintf(askb, sizeof askb, "The game asks for %d players", g_ask_min);
   const char* sub = page == OVL_PAGE_SETTINGS                       ? "Settings"
-                    : page == OVL_PAGE_CONTROLS                     ? "Controls"
-                    : page == OVL_PAGE_QUIT                         ? "Quit"
+                    : page == OVL_PAGE_INPUT                        ? "Input settings"
+                    : page == OVL_PAGE_KBM                          ? "Keyboard and mouse"
+                    : page == OVL_PAGE_CONTROLS || page == OVL_PAGE_CASK ? (g_ccol ? "Button bindings" : "Key bindings")
+                    : page == OVL_PAGE_QUIT                         ? (g_restart_ask ? "Restart" : "Quit")
                     : page == OVL_PAGE_PLAYERS && g_why == WHY_ASK  ? askb
                     : page == OVL_PAGE_PLAYERS                      ? "Players"
                     : page == OVL_PAGE_PAIR                         ? "Add a controller"
                     : g_why == WHY_ASK                              ? askb
                     : page == OVL_PAGE_AV       ? "Sound and picture"
-                    : page == OVL_PAGE_TUNE     ? "Controller tuning"
+                    : page == OVL_PAGE_TUNE     ? "Controller"
+                    : page == OVL_PAGE_CHEATS   ? "Cheats"
+                    : page == OVL_PAGE_CHEATPICK ? cheats_found_title()
                     : g_why == WHY_PAD          ? "Controller disconnected"
                     : g_why == WHY_PAD_BACK     ? "Controller connected"
                                                 : "Paused";
@@ -2760,9 +3430,24 @@ static void draw_menu(int page, int sel, int last_pad, float fade) {
     localtime_r(&now, &tm);
 #endif
     char clk[16];
-    strftime(clk, sizeof clk, "%H:%M", &tm);
+    if(g_clock24) strftime(clk, sizeof clk, "%H:%M", &tm);
+    else snprintf(clk, sizeof clk, "%d:%02d %s", tm.tm_hour % 12 ? tm.tm_hour % 12 : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
     float rw = fmaxf(text_r(F_BOLD, 22 * S, x + w - 36 * S, y + 50 * S, INK, clk),
                      text_r(F_MED, 13 * S, x + w - 36 * S, y + 72 * S, MUTED, u));
+    { /* the battery of the controller that opened the menu (the keyboard's player's, else player 1's, when no controller did) */
+      int seat = g_menu_seat >= 0 ? g_menu_seat : kb_player() > 0 ? kb_player() - 1 : 0, pct = -1, chg = 0, low = 0;
+      if(backend_pad_battery(seat, &pct, &chg, &low)) {
+        char bt[64], nm[64];
+        int many = 0;
+        for(int i = 0; i < SWR_OVL_PLAYERS; i++) many += backend_player_name(i, nm, sizeof nm);
+        if(many > 1) snprintf(bt, sizeof bt, "Player %d \xc2\xb7 %d%%%s", seat + 1, pct, chg ? " \xc2\xb7 charging" : "");
+        else snprintf(bt, sizeof bt, "%d%%%s", pct, chg ? " \xc2\xb7 charging" : "");
+        uint32_t ink = low ? RED_HI : MUTED;
+        float tw = text_r(F_MED, 13 * S, x + w - 36 * S, y + 94 * S, ink, bt);
+        battery_glyph(x + w - 36 * S - tw - 32 * S, y + 83 * S, 24 * S, 12 * S, pct, chg, low);
+        rw = fmaxf(rw, tw + 32 * S);
+      }
+    }
     reserve = rw + 36 * S + 36 * S + 24 * S;
   }
   {
@@ -2781,14 +3466,16 @@ static void draw_menu(int page, int sel, int last_pad, float fade) {
   float by = y + head + 10 * S;
   if(page == OVL_PAGE_CONTROLS) {
     draw_controls(x, w, by, sel, last_pad, n, r);
-  } else if(page == OVL_PAGE_QUIT) {
+  } else if(PAGE_YN(page)) {
     char t[200];
-    snprintf(t, sizeof t, "Quit %s?", g_title);
-    text(F_BOLD, 22 * S, px, by + 40 * S, INK, t);
-    text(F_MED, 15 * S, px, by + 68 * S, MUTED, "Progress since your last save is lost.");
+    int ask = page == OVL_PAGE_CASK;
+    snprintf(t, sizeof t, g_restart_ask ? "Restart %s?" : "Quit %s?", g_title);
+    text(F_BOLD, 22 * S, px, by + 40 * S, INK, ask ? "Would you like to apply these settings?" : t);
+    text(F_MED, 15 * S, px, by + 68 * S, MUTED,
+         ask ? "You changed controls and did not apply them. No drops the changes." : "Progress since your last save is lost.");
     float bw = 180 * S, bh = 46 * S, bx2 = x + w - 36 * S - bw, bx1 = bx2 - 14 * S - bw, byy = by + 92 * S;
     for(int i = 0; i < 2; i++) {
-      int on = sel == i, quit = r[i] == R_QUIT_YES;
+      int on = sel == i, quit = r[i] == R_QUIT_YES || r[i] == R_CASK_YES;
       float bx = i ? bx2 : bx1;
       hit(bx, byy, bx + bw, byy + bh, H_ROW, i, 0);
       uint32_t fill = quit ? (on ? RED_HI : 0xff3a0a0eu) : (on ? 0xff3a3a40u : 0xff1b1b1eu);
@@ -2801,7 +3488,18 @@ static void draw_menu(int page, int sel, int last_pad, float fade) {
     for(int i = 0; i < n; i++) {
       float ry = by + i * rowh;
       int on = i == sel;
+      int ck = page == OVL_PAGE_CHEATS && r[i] >= R_CH0 && r[i] <= R_CH39 ? cheats_row_kind(r[i] - R_CH0) : 0;
+      if(r[i] >= R_HSOUND && r[i] <= R_HTUNE) ck = 2;
+      if(ck == 2) { /* a heading: small capitals low in its row, a rule after them */
+        text(F_BOLD, 12.5f * S, px, ry + rowh - 12 * S, 0xff8a8a94u, row_label(r[i]));
+        float hw = text_w(F_BOLD, 12.5f * S, row_label(r[i]));
+        rrect(px + hw + 12 * S, ry + rowh - 17 * S, x + w - 40 * S - (px + hw + 12 * S), fmaxf(1, S), 0, LINE);
+        continue;
+      }
       hit(x + 18 * S, ry + 4 * S, x + w - 18 * S, ry + rowh - 4 * S, H_ROW, i, 0);
+      int chosen = page == OVL_PAGE_CHEATPICK && r[i] >= R_CH0 && r[i] <= R_CH39 && cheats_found_mark(r[i] - R_CH0);
+      if(chosen) rrect(x + 18 * S - 2 * S, ry + 4 * S - 2 * S, w - 36 * S + 4 * S, rowh - 8 * S + 4 * S, 14 * S, RED); /* a red frame: the row's own fill goes over its middle */
+      if(chosen && !on) rrect(x + 18 * S, ry + 4 * S, w - 36 * S, rowh - 8 * S, 12 * S, 0xff1d1416u);
       if(on) {
         rrect(x + 18 * S, ry + 4 * S, w - 36 * S, rowh - 8 * S, 12 * S, ROW_SEL);
         rrect(x + 18 * S, ry + 14 * S, 4 * S, rowh - 28 * S, 2 * S, RED);
@@ -2815,10 +3513,27 @@ static void draw_menu(int page, int sel, int last_pad, float fade) {
       if(r[i] == R_QUIT && !on) { /* a quiet red dot marks the one that ends the game */
         rrect(px - 16 * S, ry + 30 * S, 6 * S, 6 * S, 3 * S, 0x99dc1f26u);
       }
+      if(!val && row_opens(r[i])) text_r(F_BOLD, 18 * S, x + w - 40 * S, ry + 39 * S, on ? RED_HI : 0xff4a4a52u, "›");
       if(val) {
         float vx = x + w - 40 * S, vy = ry + 39 * S;
         int pl = (r[i] >= R_PL0 && r[i] <= R_PL3) || (r[i] >= R_BT0 && r[i] <= R_BT7); /* chosen with A / Enter, no arrows */
-        if(on && pl)
+        if(page == OVL_PAGE_CHEATS && r[i] >= R_CH0 && r[i] <= R_CH39 && ck == 1) { /* a list to open, no switch */
+          text_r(F_BOLD, 18 * S, vx, vy, on ? RED_HI : 0xff4a4a52u, "›");
+        } else if(page == OVL_PAGE_CHEATS && r[i] >= R_CH0 && r[i] <= R_CH39 && cheats_row_searchable(r[i] - R_CH0)) { /* a long pick list: opened like a list; what is chosen, if anything */
+          if(cheats_row_state(r[i] - R_CH0)) {
+            float nw = text_w(F_MED, 17 * S, val);
+            text_r(F_MED, 17 * S, vx, vy, on ? 0xffffffffu : INK, val);
+            text_r(F_MED, 15 * S, vx - nw - 8 * S, vy, MUTED, "Selected:");
+          } else
+            text_r(F_BOLD, 18 * S, vx, vy, on ? RED_HI : 0xff4a4a52u, "›");
+        } else if(ck == 3) { /* a plain action: nothing at the right */
+        } else if(page == OVL_PAGE_CHEATS && r[i] >= R_CH0 && r[i] <= R_CH39 && !cheats_row_is_pick(r[i] - R_CH0)) { /* a slide switch (a pick cheat steps through its list like the other option rows: the arrows below) */
+          int st = cheats_row_state(r[i] - R_CH0);
+          float sw = 54 * S, shh = 28 * S, sx = vx - sw, sy = ry + rowh / 2 - shh / 2, kn = shh - 6 * S;
+          rrect(sx, sy, sw, shh, shh / 2, st ? RED : 0xff3a3a40u);
+          rrect(st ? sx + sw - kn - 3 * S : sx + 3 * S, sy + 3 * S, kn, kn, kn / 2, st ? 0xffffffffu : 0xffa0a0a8u);
+          if(st && cheats_row_is_pick(r[i] - R_CH0)) text_r(F_MED, 17 * S, sx - 16 * S, vy, on ? INK : MUTED, val);
+        } else if(on && pl)
           text_r(F_MED, 17 * S, vx, vy, INK, val);
         else if(on) {
           text_r(F_BOLD, 18 * S, vx, vy, RED_HI, "›");
@@ -2829,8 +3544,28 @@ static void draw_menu(int page, int sel, int last_pad, float fade) {
           hit(vx - text_w(F_BOLD, 18 * S, "›") - 8 * S, ry + 4 * S, vx + 14 * S, ry + rowh - 4 * S, H_INC, i, 0);
         } else
           text_r(F_MED, 17 * S, vx, vy, MUTED, val);
-      } else if(r[i] == R_SETTINGS || r[i] == R_CONTROLS || r[i] == R_PLAYERS || r[i] == R_TUNE || r[i] == R_PAIR)
+      } else if(page == OVL_PAGE_CHEATPICK && r[i] >= R_CH0 && r[i] <= R_CH39 && cheats_found_mark(r[i] - R_CH0)) { /* the chosen name (boxed above) */
+        float cw = text_r(F_BOLD, 13 * S, x + w - 44 * S, ry + 38 * S, RED_HI, "CHOSEN");
+        const char* tag = cheats_found_tag(r[i] - R_CH0); /* its types stay beside it */
+        if(tag) text_r(F_MED, 15 * S, x + w - 44 * S - cw - 16 * S, ry + 38 * S, on ? INK : MUTED, tag);
+      } else if(page == OVL_PAGE_CHEATPICK && r[i] >= R_CH0 && r[i] <= R_CH39 && cheats_found_state(r[i] - R_CH0) >= 0) { /* a switch in a list */
+        int st = cheats_found_state(r[i] - R_CH0);
+        float vx = x + w - 40 * S, sw = 54 * S, shh = 28 * S, sx = vx - sw, sy = ry + rowh / 2 - shh / 2, kn = shh - 6 * S;
+        rrect(sx, sy, sw, shh, shh / 2, st ? RED : 0xff3a3a40u);
+        rrect(st ? sx + sw - kn - 3 * S : sx + 3 * S, sy + 3 * S, kn, kn, kn / 2, st ? 0xffffffffu : 0xffa0a0a8u);
+      } else if(page == OVL_PAGE_CHEATPICK && r[i] >= R_CH0 && r[i] <= R_CH39 && cheats_found_tag(r[i] - R_CH0)) { /* a name's types, a list's count */
+        text_r(F_MED, 15 * S, x + w - 44 * S, ry + 38 * S, on ? INK : MUTED, cheats_found_tag(r[i] - R_CH0));
+      } else if(r[i] == R_SETTINGS || r[i] == R_CONTROLS || r[i] == R_PLAYERS || r[i] == R_TUNE || r[i] == R_PAIR || r[i] == R_CHEATS)
         text_r(F_BOLD, 18 * S, x + w - 40 * S, ry + 39 * S, on ? INK : 0xff4a4a52u, "›");
+    }
+    if(page == OVL_PAGE_CHEATPICK && cheats_found_scrolls()) { /* where the window is in the whole list */
+      int off, win, all;
+      cheats_found_pos(&off, &win, &all);
+      if(all > win) {
+        float ty0 = by + 2 * rowh + 8 * S, th = win * rowh - 16 * S, kh2 = fmaxf(24 * S, th * win / all), ky2 = ty0 + (th - kh2) * off / (float)(all - win);
+        rrect(x + w - 14 * S, ty0, 4 * S, th, 2 * S, 0xff26262bu);
+        rrect(x + w - 14 * S, ky2, 4 * S, kh2, 2 * S, 0xff6a6a74u);
+      }
     }
     w = full;
   }
@@ -2847,63 +3582,106 @@ static void draw_menu(int page, int sel, int last_pad, float fade) {
   } else if(last_pad) {
     fx += hint(fx, fy, "A", 1, page == OVL_PAGE_CONTROLS ? "Change" : "Choose");
     fx += hint(fx, fy, "B", 1, page == OVL_PAGE_MAIN ? "Resume" : "Back");
-    if(page == OVL_PAGE_SETTINGS || page == OVL_PAGE_TUNE) fx += hint(fx, fy, "<>", 0, "Change");
-    if(page == OVL_PAGE_CONTROLS) fx += hint(fx, fy, "L R", 0, g_ccol ? "Keyboard" : "Controller");
+    if(page == OVL_PAGE_SETTINGS || page == OVL_PAGE_TUNE || page == OVL_PAGE_AV || page == OVL_PAGE_KBM) fx += hint(fx, fy, "<>", 0, "Change");
   } else {
     fx += hint(fx, fy, "Enter", 0, page == OVL_PAGE_CONTROLS ? "Change" : "Choose");
     fx += hint(fx, fy, "Esc", 0, page == OVL_PAGE_MAIN ? "Resume" : "Back");
-    if(page == OVL_PAGE_SETTINGS || page == OVL_PAGE_TUNE) fx += hint(fx, fy, "<>", 0, "Change");
-    if(page == OVL_PAGE_CONTROLS) fx += hint(fx, fy, "Tab", 0, g_ccol ? "Keyboard" : "Controller");
+    if(page == OVL_PAGE_SETTINGS || page == OVL_PAGE_TUNE || page == OVL_PAGE_AV || page == OVL_PAGE_KBM) fx += hint(fx, fy, "<>", 0, "Change");
   }
   text_r(F_MED, 12 * S, x + w - 36 * S, fy, 0xff55555cu, "Game Shelf " GS_VERSION " · SwitchRecomp");
 }
 
-/* the Controls page (2026-12-09): every action with its keys and its controller button, this game's own; scrolls when the window is
-   short. Enter / A / a click on a cell waits for the new key or button (g_cap). The Game Shelf look: rows, the selected one lit, the
-   selected cell outlined in red */
-enum { CROW = 42, CHEAD = 40, CNOTE = 58 };
+/* the bindings page: every action of one kind (the keyboard's keys or the controller's buttons), this game's own; the list scrolls
+   when the window is short. Enter / A / a click on a row waits for the new key or button (g_cap) */
+enum { CROW = 40, CBAR = 70 };
 static float controls_body(int n) {
-  float avail =
-      CH - 40 * S - 112 * S - 64 * S - CHEAD * S - CNOTE * S - 10 * S - 64 * S; /* (64: room below the card for a toast) */
-  int v = (int)(avail / (CROW * S));
-  if(v > n) v = n;
-  if(v < 3) v = 3;
+  (void)n;
+  float avail = CH - 40 * S - 112 * S - 64 * S - CBAR * S - 20 * S - 64 * S; /* (64: room below the card for a toast) */
+  int v = (int)(avail / (CROW * S)), nl = c_glines();
+  if(v > nl) v = nl;
+  if(v < 6) v = 6;
   g_cvis = v;
-  return CHEAD * S + v * CROW * S + CNOTE * S + 10 * S;
+  return v * CROW * S + CBAR * S + 20 * S;
 }
-/* the text of a cell: the keys of action a, or its button (+ the extra buttons that do it too) */
-static void cell_text(int col, int a, char* out, size_t n) {
-  out[0] = 0;
+/* one key or button as a small cap; returns its width */
+static float chip(float x, float y, const char* t, int on, int hot) {
+  float cw = text_w(F_BOLD, 14 * S, t) + 20 * S;
+  rrect_line(x, y, cw, 26 * S, 7 * S, fmaxf(1, S), hot ? RED_HI : on ? 0xff5a5a62u : 0xff3a3a40u, hot ? 0xff3a0a0eu : 0xff1b1b1eu);
+  text(F_BOLD, 14 * S, x + 10 * S, y + 18.5f * S, hot ? 0xffffb3b8u : INK, t);
+  return cw;
+}
+/* what action a has, as caps from x to at most xmax: its keys (col 0) or its button and the extra buttons that do it too (col 1);
+   waiting: the cap that asks for the new one */
+static void chips(int col, int a, float x, float y, float xmax, int on, int waiting) {
+  char names[8][64];
+  int nn = 0;
   if(col == 0) {
     char k[512];
-    if(!be_keys_of(g_b_kmap, a, k, sizeof k)) {
-      snprintf(out, n, "None");
-      return;
-    }
-    size_t L = 0;
-    char lab[64];
-    for(char* p = k; *p;) {
-      char* e = strchr(p, ' ');
-      if(e) *e = 0;
-      L += (size_t)snprintf(out + L, L < n ? n - L : 0, "%s%s", L ? ", " : "", be_key_label(p, lab, sizeof lab));
-      if(L >= n) {
-        out[n - 1] = 0;
-        return;
+    if(be_keys_of(g_b_kmap, a, k, sizeof k))
+      for(char* p = k; *p && nn < 8;) {
+        char* e = strchr(p, ' ');
+        if(e) *e = 0;
+        char lab[64];
+        snprintf(names[nn], sizeof names[nn], "%s", be_key_label(p, lab, sizeof lab));
+        nn++;
+        if(!e) break;
+        p = e + 1;
       }
-      if(!e) break;
-      p = e + 1;
+  } else {
+    int ph = be_pad_button_of(g_b_layout, g_b_bmap, BE_ACTION[a]);
+    unsigned xm = be_pad_extras_of(g_b_bmap, BE_ACTION[a]);
+    if(ph >= 0) snprintf(names[nn++], sizeof names[0], "%s", be_pad_label(g_b_layout, ph));
+    for(int i = 0; i < PAD_EXTRAS && nn < 8; i++)
+      if(xm & (1u << i)) snprintf(names[nn++], sizeof names[0], "%s", be_pad_label(g_b_layout, PAD_EXTRA_SHIFT + i));
+  }
+  const char* ask = col ? "Press a button\xe2\x80\xa6" : "Press a key\xe2\x80\xa6";
+  float askw = waiting ? text_w(F_BOLD, 14 * S, ask) + 20 * S + 6 * S : 0;
+  if(!nn && !waiting) {
+    text(F_MED, 14 * S, x + 2 * S, y + 18.5f * S, 0xff6a6a72u, "Not set");
+    return;
+  }
+  for(int i = 0; i < nn; i++) {
+    float cw = text_w(F_BOLD, 14 * S, names[i]) + 20 * S;
+    char more[16];
+    snprintf(more, sizeof more, "+%d", nn - i);
+    float morew = i + 1 < nn ? text_w(F_BOLD, 14 * S, more) + 20 * S + 6 * S : 0; /* room kept for the "+2" cap */
+    if(x + cw + morew + askw > xmax && i > 0) {
+      x += chip(x, y, more, on, 0) + 6 * S;
+      break;
     }
-    return;
+    x += chip(x, y, names[i], on, 0) + 6 * S;
   }
-  if(a >= BE_PAD_ACTIONS) {
-    snprintf(out, n, "%s", a < 20 ? "Left stick" : "Right stick");
-    return;
+  if(waiting) chip(x, y, ask, on, 1);
+}
+static void ctl_draw(int kind, float x, float y, float w, float h, uint64_t pb, uint32_t xb, const int32_t ax[6]);
+/* the controller with one action shown on it: the keyboard's page shows the Switch's controller (the button the game gets), the
+   controller's page the player's own with the button that does the action now */
+static void controls_picture(int a, float x, float y, float w, float h) {
+  int kind = 'p';
+  uint64_t pb = 0;
+  uint32_t xb = 0;
+  int32_t ax[6] = {0, 0, 0, 0, 0, 0};
+  static const int BIT[16] = {0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 13, 15, 12, 14, 4, 5}; /* action -> the pad's bit, by position */
+  if(g_ccol) {
+    PadTune t;
+    if(tune_cur(&t)) kind = backend_tune_kind(g_tseat, &xb);
+    xb = 0;
+    if(a >= 0) {
+      int ph = be_pad_button_of(g_b_layout, g_b_bmap, BE_ACTION[a]);
+      if(ph >= 0) pb |= 1ull << ph;
+      if(ph == 8) ax[4] = 32767;
+      if(ph == 9) ax[5] = 32767;
+      pb |= (uint64_t)be_pad_extras_of(g_b_bmap, BE_ACTION[a]) << PAD_EXTRA_SHIFT;
+    }
+  } else if(a >= 0 && a < 16) {
+    pb = 1ull << BIT[a];
+    if(a == 6) ax[4] = 32767;
+    if(a == 7) ax[5] = 32767;
+  } else if(a >= 16) { /* a stick's direction: the stick pushed that way (SDL: y down) */
+    int st = a >= 20, d = (a - 16) & 3;
+    ax[st * 2 + (d < 2)] = d == 0 || d == 2 ? -32767 : 32767;
   }
-  int ph = be_pad_button_of(g_b_layout, g_b_bmap, BE_ACTION[a]);
-  unsigned x = be_pad_extras_of(g_b_bmap, BE_ACTION[a]);
-  size_t L = (size_t)snprintf(out, n, "%s", ph >= 0 ? be_pad_label(g_b_layout, ph) : "None");
-  for(int i = 0; i < PAD_EXTRAS && L < n; i++)
-    if(x & (1u << i)) L += (size_t)snprintf(out + L, n - L, " + %s", be_pad_label(g_b_layout, PAD_EXTRA_SHIFT + i));
+  ctl_draw(kind, x, y, w, h, pb, xb, ax);
 }
 /* text cut to width w with an ellipsis */
 static void text_fit(int f, float size, float x, float y, float w, uint32_t c, const char* s) {
@@ -2920,69 +3698,120 @@ static void text_fit(int f, float size, float x, float y, float w, uint32_t c, c
 }
 static void draw_controls(float x, float w, float by, int sel, int last_pad, int n, const int* r) {
   (void)last_pad;
-  float px = x + 36 * S, rh = CROW * S, x0 = x + 18 * S, gap = 6 * S, colw = (w - 36 * S - 14 * S - gap) / 2;
-  int na = c_na(), nl = c_lines(), v = g_cvis, top = g_cscroll;
+  static const char* const SHORT[BE_ACTIONS] = {"A",  "B",    "X",    "Y",     "L",           "R",           "ZL", "ZR",   "Plus (+)", "Minus (\xe2\x88\x92)", "Up", "Down",
+                                                "Left", "Right", "Stick press", "Stick press", "Up", "Down", "Left", "Right",    "Up",                   "Down", "Left", "Right"};
+  float rh = CROW * S, lx = x + 18 * S, lw = (w - 36 * S) * .56f, rx = lx + lw + 20 * S, rw = x + w - 30 * S - rx;
+  int na = c_na(), nl = c_glines(), v = c_gvis(), top = g_cscroll, pend = c_pending();
   if(top > nl - v) top = nl - v;
   if(top < 0) top = 0;
-  /* b43: the tabs, as Game Shelf's Controls panel (Controller first); L / R, Tab or a click changes the tab */
-  static const char* const TAB[2] = {"Controller", "Keyboard"};
-  float tx = x0, ty = by + 4 * S, th = 30 * S;
-  for(int t = 0; t < 2; t++) {
-    int kind = t == 0, on = g_ccol == kind;
-    float tw = text_w(F_BOLD, 15 * S, TAB[t]) + 36 * S;
-    if(on) rrect(tx, ty, tw, th, 8 * S, ROW_SEL);
-    text(F_BOLD, 15 * S, tx + 18 * S, ty + 21 * S, on ? 0xffffffffu : MUTED, TAB[t]);
-    if(on) rrect(tx + 14 * S, ty + th - 3 * S, tw - 28 * S, 3 * S, 1.5f * S, RED);
-    hit(tx, ty, tx + tw, ty + th, H_TAB, kind, 0);
-    tx += tw + 8 * S;
-  }
-  if(!g_ccol && !backend_key_rebind()) text_r(F_MED, 12 * S, x + w - 30 * S, by + 25 * S, MUTED, "(change keys in Game Shelf)");
-  float ly = by + CHEAD * S;
-  for(int k = 0; k < v && top + k < nl; k++) {
-    int line = top + k;
-    float ry = ly + k * rh;
-    if(line < (na + 1) / 2) {
-      for(int c = 0; c < 2 && line * 2 + c < na; c++) {
-        int i = line * 2 + c, on = i == sel, a = r[i] - R_CBIND;
-        float cx = x0 + c * (colw + gap), bx = cx + colw * .44f, bw = colw * .56f - 8 * S;
-        int waiting = g_cap && g_cap_act == a && g_cap == g_ccol + 1;
-        char t[256];
-        if(on) rrect(cx, ry + 3 * S, colw, rh - 6 * S, 10 * S, ROW_SEL);
-        text_fit(F_MED, 17 * S, cx + 18 * S, ry + 28 * S, bx - cx - 26 * S, on ? 0xffffffffu : INK2, BE_ACTION_LABEL[a]);
-        if(on) rrect_line(bx, ry + 6 * S, bw, rh - 12 * S, 8 * S, 2 * S, waiting ? RED_HI : RED, waiting ? 0xff3a0a0eu : 0xff1b1b1eu);
-        cell_text(g_ccol, a, t, sizeof t);
-        if(waiting)
-          text_fit(F_BOLD, 15 * S, bx + 12 * S, ry + 27 * S, bw - 20 * S, 0xffffb3b8u,
-                   g_ccol ? "Press a button\xe2\x80\xa6" : "Press a key or click\xe2\x80\xa6");
-        else
-          text_fit(F_BOLD, 15 * S, bx + 12 * S, ry + 27 * S, bw - 20 * S, !strcmp(t, "None") ? MUTED : INK, t);
-        hit(cx, ry + 3 * S, cx + colw, ry + rh - 3 * S, H_CELL, i, g_ccol);
-      }
-    } else {
-      int i = na + (line - (na + 1) / 2), on = i == sel, rr = i < n ? r[i] : R_BACK;
-      if(on) rrect(x0, ry + 3 * S, w - 36 * S - 14 * S, rh - 6 * S, 10 * S, ROW_SEL);
-      if(on) rrect(x0, ry + 11 * S, 4 * S, rh - 22 * S, 2 * S, RED);
-      text(F_MED, 17 * S, px, ry + 28 * S,
-           rr == R_CRESET ? (on ? 0xffffb3b8u : 0xffd08a90u)
-           : on           ? 0xffffffffu
-                          : INK2,
-           row_label(rr));
-      hit(x0, ry + 3 * S, x + w - 18 * S, ry + rh - 3 * S, H_ROW, i, 0);
+  float listw = lw - 16 * S, ph = v * rh;
+  /* the list */
+  for(int k = 0; k < v; k++) {
+    int line = top + k, head = -1, before = 0;
+    float ry = by + k * rh;
+    for(int g = 0; g < c_ngroups(); g++) {
+      int hl = c_groups()[g].at + g;
+      if(hl == line) head = g;
+      if(hl <= line) before++;
     }
+    if(head >= 0) { /* small capitals low in the line, a rule after them */
+      const char* t = c_groups()[head].name;
+      float hw = text_w(F_BOLD, 12.5f * S, t);
+      text(F_BOLD, 12.5f * S, lx + 18 * S, ry + rh - 10 * S, 0xff8a8a94u, t);
+      rrect(lx + 18 * S + hw + 12 * S, ry + rh - 15 * S, listw - 18 * S - hw - 24 * S, fmaxf(1, S), 0, LINE);
+      continue;
+    }
+    int i = line - before;
+    if(i < 0 || i >= na) continue;
+    int on = i == sel, a = r[i] - R_CBIND, waiting = g_cap && g_cap_act == a && g_cap == g_ccol + 1;
+    if(on) {
+      rrect(lx, ry + 2 * S, listw, rh - 4 * S, 10 * S, ROW_SEL);
+      rrect(lx, ry + 10 * S, 4 * S, rh - 20 * S, 2 * S, RED);
+    }
+    const char* lab = g_ccol && a >= 14 ? BE_ACTION_LABEL[a] : SHORT[a];
+    text(F_MED, 17 * S, lx + 18 * S, ry + 26 * S, on ? 0xffffffffu : INK2, lab);
+    chips(g_ccol, a, lx + listw * .40f, ry + 7 * S, lx + listw - 10 * S, on, waiting);
+    hit(lx, ry + 2 * S, lx + listw, ry + rh - 2 * S, H_CELL, i, g_ccol);
   }
-  if(nl > v) { /* the scroll bar, and the arrows above and below it to click */
-    float sx = x + w - 14 * S, sy = ly + 4 * S, sh = v * rh - 8 * S, th2 = sh * v / nl, ty2 = sy + (sh - th2) * top / (nl - v);
+  if(nl > v) { /* the scroll bar, and the strips above and below the list to click */
+    float sx = lx + lw - 10 * S, sy = by + 4 * S, sh = ph - 8 * S, th2 = sh * v / nl, ty2 = sy + (sh - th2) * top / (nl - v);
     rrect(sx, sy, 4 * S, sh, 2 * S, 0xff26262au);
     rrect(sx, ty2, 4 * S, th2, 2 * S, 0xff6a6a72u);
-    if(top > 0) hit(x + w - 40 * S, ly - 14 * S, x + w, ly, H_UP, 0, 0);
-    if(top + v < nl) hit(x, ly + v * rh, x + w, ly + v * rh + 14 * S, H_DOWN, 0, 0);
+    if(top > 0) hit(lx, by - 12 * S, lx + lw, by, H_UP, 0, 0);
+    if(top + v < nl) hit(lx, by + ph, lx + lw, by + ph + 10 * S, H_DOWN, 0, 0);
   }
-  float ny = ly + v * rh + 24 * S;
-  text(F_MED, 13 * S, px, ny, MUTED,
-       "Changes apply at once and are kept for this game (Game Shelf shows them as its own controls).");
-  text(
-      F_MED, 13 * S, px, ny + 20 * S, 0xff6a6a72u,
-      "In game: Esc menu \xc2\xb7 F1 controls \xc2\xb7 F2 free the mouse \xc2\xb7 F3 screenshot \xc2\xb7 F4 frame-rate limit \xc2\xb7 F6 FPS \xc2\xb7 F11 fullscreen \xc2\xb7 F12 report");
+  /* beside it: what is chosen, on the controller and in words */
+  rrect(rx - 10 * S, by + 8 * S, fmaxf(1, S), ph - 16 * S, 0, LINE);
+  {
+    int a = sel < na ? r[sel] - R_CBIND : -1, rr = sel >= na && sel < n ? r[sel] : R_BACK, waiting = a >= 0 && g_cap && g_cap_act == a;
+    char title[64];
+    const char *l1 = "", *l2 = "";
+    if(a >= 0) {
+      if(a < 8)
+        snprintf(title, sizeof title, "%s button", BE_ACTION_LABEL[a]);
+      else if(a < 10)
+        snprintf(title, sizeof title, "%s button", SHORT[a]);
+      else
+        snprintf(title, sizeof title, "%s", BE_ACTION_LABEL[a]);
+      if(waiting)
+        l1 = g_ccol ? "Press the button on your controller now." : "Press a key or a mouse button now.", l2 = "Esc cancels.";
+      else if(!g_ccol && !backend_key_rebind())
+        l1 = "On this system the keys are changed in Game Shelf.";
+      else if(g_ccol)
+        l1 = "Choose it, then press the button that should do this.", l2 = "The picture shows the button that does it now.";
+      else
+        l1 = "Choose it to add a key: an action can have up to 4.", l2 = "Choosing a key it already has takes that key off.";
+    } else if(rr == R_CAPPLY) {
+      snprintf(title, sizeof title, "Apply");
+      l1 = pend ? "The game uses your new controls from now on." : "Nothing was changed yet.", l2 = "They are kept for this game only.";
+    } else if(rr == R_CCANCEL) {
+      snprintf(title, sizeof title, "Cancel changes");
+      l1 = pend ? "Puts the controls back as they were before your changes." : "Nothing was changed yet.";
+    } else if(rr == R_CRESET) {
+      snprintf(title, sizeof title, "Reset to defaults");
+      l1 = g_ccol ? "Every button goes back to what it was at the start." : "Every key goes back to what it was at the start.", l2 = "It still waits for Apply.";
+    } else {
+      snprintf(title, sizeof title, "Back");
+      l1 = "Returns to the page before.", l2 = pend ? "You are asked first whether to apply your changes." : "";
+    }
+    float texth = 86 * S, dh = ph - texth - 8 * S;
+    if(dh > rw * 400 / 600) dh = rw * 400 / 600;
+    float dy = by + (ph - texth - dh) / 2;
+    if(dh > 60 * S) controls_picture(a, rx, dy, rw, dh);
+    float ty = dy + dh + 30 * S;
+    text_c(F_BOLD, 20 * S, rx + rw / 2, ty, 0xffffffffu, title);
+    if(*l1) text_c(F_MED, 14 * S, rx + rw / 2, ty + 26 * S, waiting ? 0xffffb3b8u : MUTED, l1);
+    if(*l2) text_c(F_MED, 14 * S, rx + rw / 2, ty + 46 * S, MUTED, l2);
+  }
+  /* the bar under both: Back at the left; Reset, Cancel and Apply at the right */
+  {
+    float ty = by + ph + 10 * S, byy = ty + 14 * S, bh = 42 * S, right = x + w - 30 * S;
+    rrect(x + 24 * S, ty, w - 48 * S, fmaxf(1, S), 0, LINE);
+    static const char* const LAB[C_TAIL] = {"Apply", "Cancel changes", "Reset to defaults", "Back"};
+    float bxs[C_TAIL], bws[C_TAIL];
+    for(int t = 0; t < 3; t++) { /* from the right: Apply, Cancel, Reset */
+      bws[t] = text_w(F_BOLD, 15 * S, LAB[t]) + 40 * S;
+      right -= bws[t];
+      bxs[t] = right;
+      right -= 10 * S;
+    }
+    bws[3] = text_w(F_BOLD, 15 * S, LAB[3]) + 40 * S;
+    bxs[3] = lx;
+    for(int t = 0; t < C_TAIL; t++) {
+      int i = na + t, on = i == sel, strong = t == 0 && pend, dim = (t == 0 || t == 1) && !pend;
+      uint32_t fill = strong ? (on ? RED_HI : RED) : (on ? 0xff3a3a40u : 0xff1b1b1eu);
+      if(on) rrect(bxs[t] - 3 * S, byy - 3 * S, bws[t] + 6 * S, bh + 6 * S, 13 * S, strong ? 0x66dc1f26u : 0x66ececeeu);
+      rrect_line(bxs[t], byy, bws[t], bh, 10 * S, 1, on || strong ? 0x00000000u : 0xff2e2e33u, fill);
+      text_c(F_BOLD, 15 * S, bxs[t] + bws[t] / 2, byy + 27 * S,
+             strong ? 0xffffffffu : dim ? (on ? INK2 : 0xff6a6a72u) : t == 2 ? (on ? 0xffffb3b8u : 0xffd08a90u) : on ? 0xffffffffu : INK2, LAB[t]);
+      hit(bxs[t], byy, bxs[t] + bws[t], byy + bh, H_ROW, i, 0);
+    }
+    if(pend) { /* what is waiting, said beside Back */
+      float sx = bxs[3] + bws[3] + 22 * S;
+      rrect(sx, byy + bh / 2 - 4 * S, 8 * S, 8 * S, 4 * S, 0xfff0b429u);
+      text(F_MED, 14 * S, sx + 16 * S, byy + 26 * S, 0xfff0b429u, "Changes not applied yet");
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ the keyboard */
@@ -2992,7 +3821,7 @@ static void draw_keys(int last_pad, float fade, int caret_on) {
   float h = 150 * S + KB_ROWS_N * (kh + gap) + 56 * S, y = CH - h - 30 * S + (1 - fade) * 40 * S;
   card(x, y, w, h);
   float px = x + pad;
-  text(F_BOLD, 13 * S, px, y + 36 * S, MUTED, "THE GAME ASKS YOU TO TYPE");
+  text(F_BOLD, 13 * S, px, y + 36 * S, MUTED, g_kb_qty ? "HOW MANY? (LEAVE EMPTY FOR AS MANY AS YOU CAN CARRY)" : g_search_row >= 0 ? "SEARCH BY NAME" : "THE GAME ASKS YOU TO TYPE");
   {
     char c[32];
     snprintf(c, sizeof c, "%d / %d", g_kb_len, g_kb_max);
@@ -3030,6 +3859,48 @@ static void draw_keys(int last_pad, float fade, int caret_on) {
     pre[caret_at] = 0;
     float cx = tx + text_w(F_MED, tsz, pre);
     if(caret_on) rrect(cx + 1 * S, fy + 16 * S, 2.5f * S, fh - 32 * S, 1 * S, RED_HI);
+  }
+  /* a search of a cheat's list: the names that match what is typed so far, in a strip above the keyboard */
+  if(g_search_row < 0 || g_kb_qty) g_sugg_n = 0;
+  if(g_search_row >= 0 && !g_kb_qty) {
+    char q[64];
+    int k = 0;
+    for(int i = 0; i < g_kb_len && k < (int)sizeof q - 1; i++)
+      if(g_kb_text[i] >= 32 && g_kb_text[i] < 127) q[k++] = (char)g_kb_text[i];
+    while(k > 0 && q[k - 1] == ' ') k--;
+    q[k] = 0;
+    if(!k) {
+      g_sugg_n = 0;
+      if(g_kb_row < 0) g_kb_row = 0, g_kb_col = 0;
+    }
+    if(k) {
+      const char* nm[12];
+      int all = cheats_suggest(g_search_row, q, nm, 12), shown = 0;
+      float sh = 60 * S, sy = y - sh - 12 * S, cx = px, right = x + w - pad;
+      card(x, sy, w, sh);
+      if(!all) text(F_MED, 17 * S, px, sy + 37 * S, MUTED, "No name has that text");
+      for(int i = 0; i < all && i < 12; i++) {
+        float cw = text_w(F_MED, 18 * S, nm[i]) + 28 * S;
+        if(cx + cw > right - (i + 1 < all ? 110 * S : 0)) break;
+        int on = g_kb_row < 0 && g_kb_col == i;
+        hit(cx, sy + 8 * S, cx + cw, sy + 52 * S, H_SUGG, i, 0);
+        if(on) rrect(cx - 3 * S, sy + 9 * S, cw + 6 * S, 42 * S, 21 * S, 0x99dc1f26u);
+        rrect(cx, sy + 12 * S, cw, 36 * S, 18 * S, on || (i == 0 && all == 1) ? RED : 0xff2c2c32u);
+        text(F_MED, 18 * S, cx + 14 * S, sy + 37 * S, 0xffffffffu, nm[i]);
+        snprintf(g_sugg[i], sizeof g_sugg[i], "%s", nm[i]);
+        cx += cw + 10 * S;
+        shown++;
+      }
+      g_sugg_n = shown;
+      if(g_kb_row < 0 && !shown) g_kb_row = 0, g_kb_col = 0;
+      if(g_kb_row < 0 && g_kb_col >= shown) g_kb_col = shown - 1;
+      if(!all) g_sugg_n = 0;
+      if(all > shown && shown) {
+        char more[32];
+        snprintf(more, sizeof more, "+%d more", all - shown);
+        text_r(F_MED, 15 * S, right, sy + 36 * S, MUTED, more);
+      }
+    }
   }
   /* keys */
   float ky = fy + fh + 22 * S, kw = (w - 2 * pad - (KB_COLS - 1) * gap) / KB_COLS;
@@ -3202,6 +4073,15 @@ int swr_ovl_compose(int w, int h, int game_frame, swr_ovl_frame* f) {
   if(game_frame) {
     frame_time(now);
     first_play_note(now);
+    {
+      static int told; /* cheats on at start: said once, a few seconds in */
+      static uint64_t t0;
+      if(!t0) t0 = now;
+      if(!told && now - t0 > 4000000000ull && g_mode == M_NONE) {
+        told = 1;
+        if(cheats_any_on()) toast_for("Cheats are on", 4000000000ull);
+      }
+    }
   }
   if(g_shot_in && game_frame && !--g_shot_in) {
     backend_screenshot();
@@ -3273,7 +4153,7 @@ int swr_ovl_compose(int w, int h, int game_frame, swr_ovl_frame* f) {
         if(ty < 6 * S) ty = g_card_y1 - 52 * S;
       }
       rrect(tx, ty, tw, 44 * S, 22 * S, 0xe0141416u);
-      rrect(tx + 16 * S, ty + 18 * S, 8 * S, 8 * S, 4 * S, GREEN);
+      rrect(tx + 16 * S, ty + 18 * S, 8 * S, 8 * S, 4 * S, g_toast_warn ? AMBER : GREEN);
       text(F_MED, 16 * S, tx + 32 * S, ty + 28 * S, INK, g_toast);
     }
     lk();

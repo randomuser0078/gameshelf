@@ -33,7 +33,7 @@ PanelFrame {
     OptionChoice {
         width: parent.width
         label: panel.forGame ? qsTr("Same as the shelf") : qsTr("Your desktop's language"); badge: qsTr("Recommended")
-        detail: panel.forGame ? qsTr("Now %1. Options, Display, changes it for every game.").arg(panel.shelfName)
+        detail: panel.forGame ? qsTr("Now %1. Options, Settings, changes it for every game.").arg(panel.shelfName)
                               : qsTr("Now %1, as your desktop is set.").arg(panel.names[panel.desktop])
         chosen: panel.forGame ? panel.current === "" : panel.current === "auto"
         onPicked: panel.choose(panel.forGame ? "shelf" : "auto")

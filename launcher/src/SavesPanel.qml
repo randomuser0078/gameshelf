@@ -153,7 +153,8 @@ PanelFrame {
                 spacing: 3
                 Row {
                     spacing: 10
-                    Text { text: panel.when(modelData.saved || modelData.taken); color: Theme.c("#ececee")
+                    // a labelled snapshot (the no-cheats snapshot, kept for good): its name first, the time after it
+                    Text { text: modelData.label ? qsTr("%1 · %2").arg(modelData.label).arg(panel.when(modelData.saved || modelData.taken)) : panel.when(modelData.saved || modelData.taken); color: Theme.c("#ececee")
                            font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold }
                     Rectangle {
                         visible: !!modelData.current

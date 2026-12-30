@@ -2489,4 +2489,6 @@ bool Backend::resetControls(const QString &kind) {
 
 bool Backend::keyReserved(const QString &key) const { return Bindings::keyReserved(key); }
 
+int Backend::keyMaxPerAction() const { return Bindings::keyMaxPerAction(); }
+
 QString Backend::keyLabel(const QString &key) const { return Bindings::keyLabel(key); }

@@ -451,7 +451,7 @@ static void ini_apply(const char* k, const char* v) {
     extern char g_opt_swkbd[64];
     snprintf(g_opt_swkbd, sizeof g_opt_swkbd, "%s", v);
   } else if(!strcmp(k, "overlay") || !strcmp(k, "overlay_fps") || !strcmp(k, "pause_on_disconnect") ||
-            !strcmp(k, "pause_on_focus_loss") || !strcmp(k, "volume") || !strcmp(k, "mute") || !strcmp(k, "background_audio") ||
+            !strcmp(k, "pause_on_focus_loss") || !strcmp(k, "clock_24h") || !strcmp(k, "volume") || !strcmp(k, "mute") || !strcmp(k, "background_audio") ||
             !strcmp(k, "present_mode")) {
     extern void ovl_ini(const char*, const char*);
     ovl_ini(k, v);
@@ -536,6 +536,10 @@ static void ini_apply(const char* k, const char* v) {
     extern void lsfg_ini(const char*, const char*);
     lsfg_ini(k, v);
   }
+  {
+    extern void cheats_ini(const char*, const char*);
+    cheats_ini(k, v);
+  }
   backend_ini(k, v);
 }
 
@@ -599,6 +603,7 @@ static const IniOpt INI_DISPLAY[] = {
     {"pause_on_disconnect", "1",
      "1 = the pause menu opens when the controller you were playing with is gone for 3 s (overlay only)"},
     {"pause_on_focus_loss", "0", "1 = the pause menu opens when you switch to another window (overlay only)"},
+    {"clock_24h", "0", "The pause menu's clock: 0 = 12-hour (3:05 PM), 1 = 24-hour (15:05)"},
     {"volume", "100", "The game's volume, 0..100 (the pause menu's Sound and picture page changes it)"},
     {"mute", "0", "1 = the game makes no sound"},
     {"background_audio", "1", "While another window has the focus: 0 the same volume, 1 quieter, 2 silent"},
@@ -619,8 +624,10 @@ static const IniOpt INI_INPUT[] = {
     {"mouse_invert", "0", "Mouse inversion: 0 = normal, 1 = horizontal, 2 = vertical, 3 = both"},
     {"mouse_camera", "stick",
      "Games whose profile hooks their camera (Ocarina of Time): native = the captured mouse turns the camera itself\n;   (in degrees, no dead zone or smoothing) wherever the game lets the player turn it; stick = the mouse is the right stick"},
-    {"mouse_stick", "pan",
-     "How the mouse moves the right stick: pan = every movement adds to the stick, which fades within ~0.1 s\n;   once the mouse stops (small movements still turn the camera); speed = the old scheme (the mouse's speed)"},
+    {"mouse_input", "raw",
+     "Where the mouse's movement is read: raw = the mouse's own counts (no desktop pointer acceleration),\n;   pointer = the desktop pointer's movement (the way before; also used when raw is not available)"},
+    {"mouse_stick", "even",
+     "How the mouse moves the right stick: even = the same hand movement turns the same amount, slow or fast\n;   (pan, the old default, reads as even); classic = panning, as before 2026-12-28: small movements turn more,\n;   fast ones less; speed = the oldest scheme (the mouse's speed)"},
     {"button_layout", "switch",
      "Controller face buttons: switch = by position like the Switch (right = A, bottom = B, top = X,\n;   left = Y; Circle = A, Cross = B on PlayStation), xbox = by Xbox label (bottom = A, right = B, left = X, top = Y;\n;   Cross = A, Square = X on PlayStation). Applies live"},
     {"button_map", "",
@@ -1128,6 +1135,10 @@ int swr_main(int argc, char** argv) {
   if(g_mod->init) g_mod->init(&g_rtapi);
   load_hints();
   if(loader_load()) fatal("Could not load the game executables from %sexefs/", g_datadir);
+  {
+    extern void cheats_init(void);
+    cheats_init();   /* runtime/cheats.c: nothing unless ini cheats=1 */
+  }
   { /* npdm SystemResourceSize; newer SDKs only init their VM allocator when > 0 */
     extern u64 g_sysres_size;
     char q[1200];
@@ -1297,7 +1308,10 @@ int swr_main(int argc, char** argv) {
 #if defined(_WIN32)
   TerminateProcess(GetCurrentProcess(), 0); /* don't join the guest threads */
 #endif
-  _exit(0);
+  {
+    extern volatile int g_restart; /* overlay.c: Restart game in the pause menu; tools/run-game starts the game again on 85 */
+    _exit(g_restart ? 85 : 0);
+  }
 }
 
 #if !defined(_WIN32)

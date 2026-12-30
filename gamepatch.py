@@ -19,6 +19,9 @@ The table is profiles/<title id>/patches.tsv. '#' starts a comment, fields are s
         `words`: instruction words lifted at the site's address in place of the original (no branches).
         `hook`: the runtime C function patch_hook_<name> (runtime/patches.c) runs in place of the original; it reads and
         writes the guest registers itself.
+  site <set> <module> <build id prefix> <offset> <original> tap <name>
+        `tap`: the original instruction always runs; after it, while the set is on, the hook <name> runs and may change the
+        guest registers the original left. With the set off the site is the original and one byte load.
         The site applies only to a module of that name whose build ID starts with the prefix. If any site of a set finds
         another word than <original> in a matching module, the whole set is left out of the build (logged): a set is a
         unit, half of one could leave the game inconsistent.
@@ -46,12 +49,19 @@ def _hex(s, what, ln):
     except ValueError: raise PatchError('line %d: %s %r is not hex' % (ln, what, s))
 
 
+MAX_SETS = 64    # runtime/patches.c PATCH_MAX_SETS: a set past it would read another table's bytes as its switch
+MAX_HOOKS = 64   # runtime/patches.c PATCH_MAX_HOOKS
+
+
 def load(path, mods, say=print):
-    """Parse patches.tsv against the loaded modules; returns a Table (empty when there is no file)."""
+    """Parse patches.tsv against the loaded modules; returns a Table (empty when there is no file).
+    `path` may be a list of tables: they are read as one (a set is defined once, in any of them)."""
     t = Table()
-    if not os.path.isfile(path): return t
+    paths = [q for q in ([path] if isinstance(path, str) else list(path)) if os.path.isfile(q)]
+    if not paths: return t
     sets = {}; pending = []   # (set name, module, offset, original, kind, payload, line)
-    with open(path, encoding='utf-8') as fi:
+    for path in paths:
+      with open(path, encoding='utf-8') as fi:
         for ln, line in enumerate(fi, 1):
             line = line.split('#', 1)[0].split()
             if not line: continue
@@ -60,11 +70,11 @@ def load(path, mods, say=print):
                 if line[1] in sets: raise PatchError('line %d: set %s twice' % (ln, line[1]))
                 sets[line[1]] = len(t.sets); t.sets.append((line[1], line[2], int(line[3])))
             elif line[0] == 'site':
-                if len(line) < 8 or line[6] not in ('words', 'hook'): raise PatchError('line %d: site <set> <module> <build id> <offset> <original> words|hook ...' % ln)
+                if len(line) < 8 or line[6] not in ('words', 'hook', 'tap'): raise PatchError('line %d: site <set> <module> <build id> <offset> <original> words|hook|tap ...' % ln)
                 if line[1] not in sets: raise PatchError('line %d: unknown set %s' % (ln, line[1]))
                 kind = line[6]
-                if kind == 'hook':
-                    if len(line) != 8: raise PatchError('line %d: hook takes one name' % ln)
+                if kind in ('hook', 'tap'):
+                    if len(line) != 8: raise PatchError('line %d: %s takes one name' % (ln, kind))
                     payload = line[7]
                 else:
                     payload = [_hex(w, 'word', ln) for w in line[7:]]
@@ -98,14 +108,18 @@ def load(path, mods, say=print):
                 t.sites[addr] = (si, ('words', payload), orig)
             else:
                 if payload not in t.hooks: t.hooks.append(payload)
-                t.sites[addr] = (si, ('hook', t.hooks.index(payload)), orig)
+                t.sites[addr] = (si, (kind, t.hooks.index(payload)), orig)
         say('Patch set %s: %d site(s)' % (sname, len(found[sname])))
+    if len(t.sets) > MAX_SETS: raise PatchError('%d patch sets: the runtime holds %d' % (len(t.sets), MAX_SETS))
+    if len(t.hooks) > MAX_HOOKS: raise PatchError('%d hooks: the runtime holds %d' % (len(t.hooks), MAX_HOOKS))
     return t
 
 
 def emit_site(t, addr, orig_c):
     """The C for a patched site; orig_c is the original instruction's C (already through fix_undef)."""
     si, (kind, payload), _ = t.sites[addr]
+    if kind == 'tap':
+        return '{ %s } if(c->rt->patch_on[%d]){ c->rt->patch_hook(c,%d,0x%XULL); }' % (orig_c, si, payload, addr)
     if kind == 'hook':
         repl = 'c->rt->patch_hook(c,%d,0x%XULL);' % (payload, addr)
     else:

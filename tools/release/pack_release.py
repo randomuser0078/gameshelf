@@ -65,7 +65,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='Pack a release folder as an AppImage and a tar.gz.')
     ap.add_argument('release'); ap.add_argument('--out', required=True)
     ap.add_argument('--packer', help="the command that makes the squashfs image, called as CMD <folder> <image>; default: mksquashfs on PATH, else the build sandbox's")
-    ap.add_argument('--cache', default=os.path.expanduser('~/Projects/s2r-builds/release/downloads'))
+    ap.add_argument('--cache', default=os.path.join(make_release.RELEASES, 'downloads'))
     a = ap.parse_args(argv)
     rel = os.path.abspath(a.release); name = os.path.basename(rel.rstrip('/'))
     for need in ('gameshelf.sh', 'gameshelf/gameshelf', 'recomp/tools/addgame.py', 'SHA256SUMS'):

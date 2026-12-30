@@ -6,10 +6,11 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-ASSETS="${GAMESHELF_ASSETS:-$HOME/Projects/gameshelf-art/polyhaven}"
+ART="$(dirname -- "$ROOT")/gameshelf-art"   # the art folder beside this repository, unless the two settings below say otherwise
+ASSETS="${GAMESHELF_ASSETS:-$ART/polyhaven}"
 
 python3 -I "$ROOT/tools/fetch-assets.py" "$ASSETS"
-SCENE_KIT="${GAMESHELF_KIT:-$HOME/Projects/gameshelf-art/stylized-kit/Stylized_Interior_Kit.blend}" \
+SCENE_KIT="${GAMESHELF_KIT:-$ART/stylized-kit/Stylized_Interior_Kit.blend}" \
     blender -b --factory-startup --python "$ROOT/tools/scene.py" -- "$ASSETS" "$ROOT/src/generated" "$@"
 blender -b --factory-startup --python "$ROOT/tools/case-skin.py" -- "$ASSETS" "$ROOT/src/generated" "$@"
 echo "Rendered into $ROOT/src/generated"

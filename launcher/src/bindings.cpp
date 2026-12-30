@@ -171,6 +171,8 @@ QString padBind(const QString &layout, const QString &buttonMap, const QString &
 
 QString keyDefault() { return kKeyDefault; }
 
+int keyMaxPerAction() { return 4; }
+
 QMap<QString, QStringList> keyTable(const QString &keyMap) {
     QMap<QString, QStringList> out;
     for (const QString &a : keyActions())
@@ -184,21 +186,21 @@ QMap<QString, QStringList> keyTable(const QString &keyMap) {
 QString keyBind(const QString &keyMap, const QString &action, const QString &key) {
     if (!keyActions().contains(action) || key.isEmpty() || key.contains(':') || keyReserved(key))
         return keyMap;
+    const QStringList has = keyTable(keyMap).value(action);
+    const bool had = has.contains(key);
+    if (!had && has.size() >= keyMaxPerAction())
+        return keyMap;
     QList<QPair<QString, QString>> pairs;
-    bool placed = false;
+    int last = -1;   // the action's last key so far: the new one goes after it, so the file keeps its order
     for (const auto &p : keyPairs(keyMap)) {
         if (p.first == key)
-            continue;
-        if (p.second == action) {
-            if (!placed)
-                pairs.append({key, action});   // where the action's first key was: the file keeps its order
-            placed = true;
-            continue;
-        }
+            continue;   // the key leaves every action (this one too: pressed again, it is taken off)
         pairs.append(p);
+        if (p.second == action)
+            last = pairs.size() - 1;
     }
-    if (!placed)
-        pairs.append({key, action});
+    if (!had)
+        pairs.insert(last < 0 ? pairs.size() : last + 1, {key, action});
     return keyJoin(pairs);
 }
 

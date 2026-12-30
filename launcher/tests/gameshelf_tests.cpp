@@ -161,7 +161,7 @@ private slots:
     // b28: a save out to one file and back, through the real tools/prelaunch.py (the recompiler's repo; skipped without it)
     void saveExportAndImport()
     {
-        const QString tool = QDir::homePath() + "/Projects/gameshelf-recomp/tools/addgame.py";
+        const QString tool = recompRepo() + "/tools/addgame.py";   // the configured recompiler (SWR_REPO, then paths.env), as the saves test below
         if (!QFileInfo(QFileInfo(tool).absolutePath() + "/prelaunch.py").isFile())
             QSKIP("no recompiler repo here");
         QTemporaryDir dir;
@@ -189,7 +189,7 @@ private slots:
     // b18: Options > Storage measures through tools/storage.py and cleans up only the old translator steps
     void storageMeasuresAndCleansUp()
     {
-        const QString tool = QDir::homePath() + "/Projects/gameshelf-recomp/tools/addgame.py";
+        const QString tool = recompRepo() + "/tools/addgame.py";   // the configured recompiler (SWR_REPO, then paths.env), as the saves test below
         if (!QFileInfo(QFileInfo(tool).absolutePath() + "/storage.py").isFile())
             QSKIP("no recompiler repo here");
         QTemporaryDir dir;
@@ -286,7 +286,7 @@ private slots:
     // b17: Copy diagnostics after a crash: the report tool's text on the clipboard, without the home folder (real tools/report.py)
     void crashDiagnosticsCopied()
     {
-        const QString tool = QDir::homePath() + "/Projects/gameshelf-recomp/tools/addgame.py";
+        const QString tool = recompRepo() + "/tools/addgame.py";   // the configured recompiler (SWR_REPO, then paths.env), as the saves test below
         if (!QFileInfo(QFileInfo(tool).absolutePath() + "/report.py").isFile())
             QSKIP("no recompiler repo here");
         QTemporaryDir dir(QDir::homePath() + "/.cache/gameshelf-test-XXXXXX");   // under home, so the scrub has something to take out
@@ -358,6 +358,97 @@ private slots:
         QCOMPARE(Controls::joyconPairAddresses(sys.path()), QString("AA:BB:CC:DD:01:0A,AA:BB:CC:DD:01:0B"));
         put("class/hidraw/hidraw6/device/uevent", "DRIVER=nintendo\nHID_ID=0005:0000057E:00002006\nHID_NAME=Joy-Con (L)\nHID_UNIQ=11:22:33:44:55:66\n");
         QCOMPARE(Controls::joyconPairAddresses(sys.path()), QString());   // two lefts: which pair is unknown
+    }
+
+    // a Bluetooth controller's battery from the kernel (the runtime's tests/pad_battery_test.c holds the same cases)
+    void controllerBattery()
+    {
+        QTemporaryDir sys;
+        const auto put = [&](const QString &rel, const QByteArray &text) {
+            QDir().mkpath(QFileInfo(sys.filePath(rel)).path());
+            QFile f(sys.filePath(rel)); f.open(QIODevice::WriteOnly); f.write(text);
+        };
+        const QString R = "60:6B:FF:7F:ED:9E", L = "60:6B:FF:7E:92:BB", PS = "A0:AB:51:11:22:33";
+        QVERIFY(Controls::batteryOf(sys.path(), R).isEmpty());
+        // a Joy-Con: steps, found by its HID device's HID_UNIQ
+        put("class/power_supply/nintendo_switch_controller_battery_0005:057E:2007.0004/uevent",
+            "POWER_SUPPLY_STATUS=Discharging\nPOWER_SUPPLY_PRESENT=1\nPOWER_SUPPLY_CAPACITY_LEVEL=Normal\n");
+        put("class/power_supply/nintendo_switch_controller_battery_0005:057E:2007.0004/device/uevent", "DRIVER=nintendo\nHID_UNIQ=60:6b:ff:7f:ed:9e\n");
+        QVariantMap b = Controls::batteryOf(sys.path(), R);
+        QCOMPARE(b.value("percent").toInt(), 50);
+        QVERIFY(b.value("coarse").toBool() && !b.value("low").toBool() && !b.value("charging").toBool());
+        QCOMPARE(Controls::batteryOf(sys.path(), "60-6b-ff-7f-ed-9e").value("percent").toInt(), 50);
+        QVERIFY(Controls::batteryOf(sys.path(), "60:6B:FF:7F:ED:9F").isEmpty());
+        QVERIFY(Controls::batteryOf(sys.path(), "").isEmpty());
+        // a pair is its emptier half
+        put("class/power_supply/nintendo_switch_controller_battery_0005:057E:2006.0003/uevent",
+            "POWER_SUPPLY_STATUS=Discharging\nPOWER_SUPPLY_PRESENT=1\nPOWER_SUPPLY_CAPACITY_LEVEL=Low\n");
+        put("class/power_supply/nintendo_switch_controller_battery_0005:057E:2006.0003/device/uevent", "HID_UNIQ=60:6b:ff:7e:92:bb\n");
+        b = Controls::batteryOf(sys.path(), R + "," + L);
+        QCOMPARE(b.value("percent").toInt(), 25);
+        QVERIFY(b.value("low").toBool());
+        QCOMPARE(Controls::batteryOf(sys.path(), "AA:AA:AA:AA:AA:AA," + R).value("percent").toInt(), 50);
+        // a measured percentage, found by the supply's name: low at 15 and under, never on a charger
+        const QString ps = "class/power_supply/ps-controller-battery-a0:ab:51:11:22:33/uevent";
+        put(ps, "POWER_SUPPLY_STATUS=Discharging\nPOWER_SUPPLY_CAPACITY=15\nPOWER_SUPPLY_CAPACITY_LEVEL=Low\n");
+        b = Controls::batteryOf(sys.path(), PS);
+        QCOMPARE(b.value("percent").toInt(), 15);
+        QVERIFY(b.value("low").toBool() && !b.value("coarse").toBool());
+        put(ps, "POWER_SUPPLY_STATUS=Discharging\nPOWER_SUPPLY_CAPACITY=16\n");
+        QVERIFY(!Controls::batteryOf(sys.path(), PS).value("low").toBool());
+        put(ps, "POWER_SUPPLY_STATUS=Charging\nPOWER_SUPPLY_CAPACITY=7\n");
+        b = Controls::batteryOf(sys.path(), PS);
+        QVERIFY(b.value("charging").toBool() && !b.value("low").toBool());
+        put(ps, "POWER_SUPPLY_PRESENT=0\nPOWER_SUPPLY_CAPACITY=80\n");
+        QVERIFY(Controls::batteryOf(sys.path(), PS).isEmpty());
+        put(ps, "POWER_SUPPLY_CAPACITY_LEVEL=Unknown\n");
+        QVERIFY(Controls::batteryOf(sys.path(), PS).isEmpty());
+        // the laptop's own battery is nobody's
+        put("class/power_supply/BAT1/uevent", "POWER_SUPPLY_STATUS=Discharging\nPOWER_SUPPLY_CAPACITY=3\n");
+        QCOMPARE(Controls::batteryOf(sys.path(), R).value("percent").toInt(), 50);
+    }
+
+    void bluetoothControllerUnidentified()
+    {
+        // right after a pairing the HID device can be made before the controller's identity was read: vendor and product 0
+        QTemporaryDir sys;
+        const auto put = [&](const QString &dev, const QByteArray &text) {
+            QDir().mkpath(sys.filePath("bus/hid/devices/" + dev));
+            QFile f(sys.filePath("bus/hid/devices/" + dev + "/uevent")); f.open(QIODevice::WriteOnly); f.write(text);
+        };
+        put("0005:0000:0000.000F", "DRIVER=hid-generic\nHID_ID=0005:00000000:00000000\nHID_NAME=OhSnap MCON I\nHID_UNIQ=f7:6a:ea:6e:a5:77\n");
+        put("0005:054C:0CE6.0002", "DRIVER=playstation\nHID_ID=0005:0000054C:00000CE6\nHID_NAME=DualSense\nHID_UNIQ=11:22:33:44:55:66\n");
+        QVERIFY(Bluetooth::unidentified(sys.path(), "F7:6A:EA:6E:A5:77"));
+        QVERIFY(!Bluetooth::unidentified(sys.path(), "11:22:33:44:55:66"));
+        QVERIFY(!Bluetooth::unidentified(sys.path(), "99:99:99:99:99:99"));   // no HID device (yet)
+        put("0005:045E:0B13.0010", "DRIVER=microsoft\nHID_ID=0005:0000045E:00000B13\nHID_NAME=OhSnap MCON I\nHID_UNIQ=f7:6a:ea:6e:a5:77\n");
+        QVERIFY(!Bluetooth::unidentified(sys.path(), "F7:6A:EA:6E:A5:77"));   // reconnected with its identity
+    }
+
+    void bluetoothKindForThePicture()
+    {
+        QCOMPARE(Bluetooth::kindOf("Joy-Con (L)"), QString("joycon-left"));
+        QCOMPARE(Bluetooth::kindOf("Pro Controller"), QString("pro"));
+        QCOMPARE(Bluetooth::kindOf("OhSnap MCON I"), QString("gamepad"));                            // nearby, not paired yet: only a name
+        QCOMPARE(Bluetooth::kindOf("OhSnap MCON I", "usb:v045Ep0B13d011B"), QString("xbox"));      // paired: it is an Xbox layout
+        QCOMPARE(Bluetooth::kindOf("Backbone Pro", "usb:v045Ep0B13d0100"), QString("xbox"));
+        QCOMPARE(Bluetooth::kindOf("Wireless Controller", "usb:v054Cp0CE6d0100"), QString("playstation"));
+        QCOMPARE(Bluetooth::kindOf("8BitDo Pro 2", "usb:v057Ep2009d0001"), QString("pro"));        // in Switch mode
+        QCOMPARE(Bluetooth::kindOf("Some Pad", "usb:v057Ep2007d0001"), QString("joycon-right"));
+        QCOMPARE(Bluetooth::kindOf("StadiaPKC6-11f3", "usb:v18D1p9400d0100"), QString("gamepad"));
+        QCOMPARE(Bluetooth::kindOf("Some Pad", "bluetooth:v004Cp2024d242F"), QString("gamepad"));  // not a usb id of a known maker
+    }
+
+    void bluetoothTwinAddress()
+    {
+        QVERIFY(Bluetooth::twinAddress("F7:6A:E9:6E:A5:77", "F7:6A:EA:6E:A5:77"));    // the MCON before and after a second pairing
+        QVERIFY(Bluetooth::twinAddress("f7:6a:ea:6e:a5:77", "F7:6A:E9:6E:A5:77"));
+        QVERIFY(!Bluetooth::twinAddress("F7:6A:E9:6E:A5:77", "F7:6A:E9:6E:A5:77"));   // the same entry
+        QVERIFY(!Bluetooth::twinAddress("F7:6A:E9:6E:A5:77", "F7:6A:E9:6E:A5:78"));   // the last byte: two controllers made in a row
+        QVERIFY(!Bluetooth::twinAddress("F7:6A:E9:6E:A5:77", "F7:6A:EB:6E:A5:77"));   // two apart
+        QVERIFY(!Bluetooth::twinAddress("F7:6A:E9:6E:A5:77", "F7:6B:EA:6E:A5:77"));   // two bytes
+        QVERIFY(!Bluetooth::twinAddress("60:6B:FF:7E:92:BB", "60:6B:FF:7F:ED:9E"));   // this PC's two Joy-Cons
+        QVERIFY(!Bluetooth::twinAddress("", "F7:6A:E9:6E:A5:77"));
     }
 
     void bluetoothControllerWithoutDriver()
@@ -691,13 +782,25 @@ private slots:
         auto t = Bindings::keyTable("");   // the runtime's defaults
         QCOMPARE(t["a"], QStringList({"x", "space"}));
         QCOMPARE(t["ls_up"], QStringList({"w"}));
-        // A becomes K alone: X and Space no longer do A; K (right stick down before) leaves rs_down
+        // K is added to A (after A's other keys); K (right stick down before) leaves rs_down
         QString m = Bindings::keyBind(Bindings::keyDefault(), "a", "k");
         t = Bindings::keyTable(m);
-        QCOMPARE(t["a"], QStringList({"k"}));
+        QCOMPARE(t["a"], QStringList({"x", "space", "k"}));
         QVERIFY(t["rs_down"].isEmpty());
         QCOMPARE(t["b"], QStringList({"z"}));
-        QVERIFY(m.startsWith("k:a "));   // where A's first key was
+        QVERIFY(m.startsWith("x:a space:a k:a z:b "));   // after A's last key
+        // a key the action already has is taken off; the others stay
+        QCOMPARE(Bindings::keyTable(Bindings::keyBind(m, "a", "space"))["a"], QStringList({"x", "k"}));
+        // a key moved from another action leaves it
+        t = Bindings::keyTable(Bindings::keyBind(m, "b", "x"));
+        QCOMPARE(t["a"], QStringList({"space", "k"}));
+        QCOMPARE(t["b"], QStringList({"z", "x"}));
+        // an action holds keyMaxPerAction keys at most: one more changes nothing, taking one off still works
+        QString full = Bindings::keyBind(m, "a", "g");
+        QCOMPARE(Bindings::keyTable(full)["a"].size(), Bindings::keyMaxPerAction());
+        QCOMPARE(Bindings::keyBind(full, "a", "h"), full);
+        QCOMPARE(Bindings::keyTable(Bindings::keyBind(full, "a", "g"))["a"], QStringList({"x", "space", "k"}));
+        QCOMPARE(Bindings::keyBind("x:a", "zr", "Shift_L"), QString("x:a Shift_L:zr"));
         // Esc, F-keys and Super are never bound
         QCOMPARE(Bindings::keyBind(m, "b", "Escape"), m);
         QCOMPARE(Bindings::keyBind(m, "b", "F12"), m);
@@ -733,7 +836,7 @@ private slots:
         QTRY_VERIFY(!backend.busy());
         const QString text = ini(exe + ".ini");
         QVERIFY(text.contains("\nbutton_map=east:b south:a\n"));
-        QVERIFY(text.contains("\nkey_map=k:a "));
+        QVERIFY(text.contains("\nkey_map=x:a space:a k:a z:b "));   // K added to A's keys
         QVERIFY(text.contains("button_layout=switch\n"));   // the shelf chose no layout: left alone
         QVERIFY(text.contains("[Graphics]\nrenderer=vulkan\n"));   // left as it was (b31's language= comes after it: no [Display] here)
         // reset: written as empty (the runtime's defaults), and saved

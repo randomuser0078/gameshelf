@@ -20,6 +20,7 @@
 # PSS (smaps_rollup) is the game's real RAM; RSS counts pages mapped twice (guest address + driver address) and overstates it
 # (Star Fox 2026-11-26: RSS 21.7 GB, cgroup 2.6 GB, smaps Rss 13.9 / PSS 8.7 GB).
 set -u
+orig=("$@"); orig_env="$(export -p)"   # for Restart game (exit code 85, below): the arguments and environment this run was given
 game="$1"; shift; dir="$(cd "$(dirname "$game")" && pwd)"; name="$(basename "$game")"
 gpu="${1:-auto}"; secs="${2:-0}"; cap="${GAME_MEM:-22G}"; min_avail="${GAME_MIN_AVAIL_MB:-3072}"
 # the two console modes (2026-11-28) also say the chip: docked = the dedicated one, handheld = the integrated one
@@ -127,6 +128,14 @@ if [ "${OCARINA_AUTO:-0}" = 1 ]; then s=$(for t in $(seq 40000 8000 160000); do 
 t_start=$(date +%s)
 if [ "$secs" -gt 0 ]; then timeout -s INT -k 5 "$secs" "${cmd[@]}"; else "${cmd[@]}"; fi
 rc=$?
+# Restart game in the pause menu (runtime/overlay.c, exit code 85): this script again from the top with the arguments and the environment
+# it was started with, as a new session: the save snapshot, the checked runtime and its translator, a new input recording and memory log.
+# The same process (exec), so whoever started the game (Game Shelf) still sees it running
+if [ $rc = 85 ]; then
+  kill $mon 2>/dev/null; trap - EXIT
+  echo "run-game: the game asked to be started again"
+  exec env -i bash -c 'eval "$1"; shift; exec "$@"' restart "$orig_env" "$(readlink -f "${BASH_SOURCE[0]}")" "${orig[@]}"
+fi
 if ! { [ $rc = 0 ] || [ $rc = 124 ] || [ $rc = 130 ] || [ $rc = 143 ]; } && [ -f "$report" ]; then
   "$py" "$report" --crash "$dir/$name" --rc "$rc" --since "$t_start"
 fi

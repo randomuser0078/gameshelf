@@ -157,6 +157,10 @@ static void command(char *line, char *o, size_t cap) {
         if (ac > 2 && patch_set(av[1], atoi(av[2])) < 0) R("no patch set %s\n", av[1]);
         patch_list(list, sizeof list); R("%s", list);
     }
+    else if (!strcmp(c, "cheat")) {   /* runtime/cheats.c: cheat [<id> <n>] */
+        extern int cheats_ctl(int, char **, char *, int) __attribute__((weak)); static char list[8192];
+        if (cheats_ctl) { cheats_ctl(ac, av, list, sizeof list); R("%s", list); } else R("no cheats in this build\n");
+    }
     else if (!strcmp(c, "scale")) {   /* 3D render scale (runtime/patches.c hook render_scale): scale <0.25..1.0> */
         extern int patch_render_scale(double);
         if (ac > 1 && patch_render_scale(atof(av[1])) == 0) R("render scale %s\n", av[1]); else R("scale <0.25..1.0>\n");
