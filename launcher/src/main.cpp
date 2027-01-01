@@ -42,6 +42,11 @@ int main(int argc, char *argv[]) {
     for (const char *w : {"Regular", "Medium", "Bold", "Black"})
         if (QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/NotoSans-%1.ttf").arg(QLatin1String(w))) < 0)
             qWarning("Game Shelf: the bundled font NotoSans-%s could not be loaded", w);
+    // the looks' own (2026-12-31): Layers, Dial, Clean
+    for (const char *f : {"BarlowCondensed-Medium", "BarlowCondensed-SemiBold", "BarlowCondensed-Bold", "BarlowCondensed-ExtraBold",
+                          "Lexend-Light", "Lexend-Medium", "Lexend-SemiBold", "Geist-Regular", "Geist-Medium"})
+        if (QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/%1.ttf").arg(QLatin1String(f))) < 0)
+            qWarning("Game Shelf: the bundled font %s could not be loaded", f);
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.

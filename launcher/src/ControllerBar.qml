@@ -16,17 +16,20 @@ Rectangle {
     property string menuNote: ""   // why Disconnect did nothing
     property int hovered: -1
     property real hoveredX: 0
+    property bool onTop: false    // in a look it stands at the top of the window: what opens, opens below it
+    readonly property bool call: Theme.skin !== "" && connected === 0   // (a look, nobody connected) the button in the look's colour
     readonly property int connected: (controls.seats || []).filter(s => s && !s.empty).length
 
-    width: row.implicitWidth + 16; height: 56; radius: 28
-    color: Theme.c("#141416")
-    opacity: menuSeat >= 0 ? 1 : area.containsMouse || addMouse.containsMouse || hovered >= 0 ? 0.97 : 0.85   // an open menu stays solid: the title showed through it (b33 test, 12-11)
-    border.color: Theme.c("#2a2a2e"); border.width: 1
+    readonly property real f: Theme.skin !== "" ? 0.8 : 1   // smaller in a look's corner than on the shelf
+    width: row.implicitWidth + (f < 1 ? 10 : 16); height: Math.round(56 * f) - (f < 1 ? 1 : 0); radius: height / 2
+    color: Theme.skin !== "" ? Theme.c("#1b1b1f") : Theme.c("#141416")
+    opacity: Theme.skin !== "" ? 1 : menuSeat >= 0 ? 1 : area.containsMouse || addMouse.containsMouse || hovered >= 0 ? 0.97 : 0.85   // an open menu stays solid: the title showed through it (b33 test, 12-11)
+    border.color: Theme.skin !== "" ? Theme.c("#4a4a52") : Theme.c("#2a2a2e"); border.width: 1
 
     Row {
         id: row
         anchors.verticalCenter: parent.verticalCenter
-        x: 8
+        x: bar.f < 1 ? 5 : 8
         spacing: 4
         Repeater {
             model: 4
@@ -35,32 +38,32 @@ Rectangle {
                 required property int index
                 readonly property var seat: controls.seats[index] || ({empty: true})
                 visible: !seat.empty
-                width: 80; height: 44
+                width: 80 * bar.f; height: 44 * bar.f
                 Rectangle {
-                    anchors.fill: parent; radius: 22
+                    anchors.fill: parent; radius: height / 2
                     color: slotMouse.containsMouse || bar.menuSeat === slot.index ? Theme.c("#232327") : "transparent"
                 }
                 ControllerTest {
                     anchors.verticalCenter: parent.verticalCenter
-                    x: 6
-                    width: 50; height: 34
+                    x: 6 * bar.f
+                    width: 50 * bar.f; height: 34 * bar.f
                     compact: true
                     kind: slot.seat.kind || "gamepad"
                 }
                 // the player number, a red dot when someone plays
                 Rectangle {
-                    x: 59; y: 4
-                    width: 18; height: 18; radius: 9
+                    x: 59 * bar.f; y: 4 * bar.f
+                    width: bar.f < 1 ? 15 : 18; height: width; radius: width / 2
                     color: slot.seat.empty ? "transparent" : Theme.c("#dc1f26")
                     border.color: slot.seat.empty ? Theme.c("#44444a") : "transparent"; border.width: 1
                     Text { anchors.centerIn: parent; text: slot.index + 1
-                           color: slot.seat.empty ? Theme.c("#6a6a72") : Theme.c("white")
-                           font.family: "Noto Sans"; font.pixelSize: 11; font.weight: Font.Bold }
+                           color: slot.seat.empty ? Theme.c("#6a6a72") : Theme.written
+                           font.family: Theme.family; font.pixelSize: bar.f < 1 ? 10 : 11; font.weight: Font.Bold }
                 }
                 // its battery (a Bluetooth controller: the kernel's level; red when it is running out)
                 BatteryIcon {
                     visible: !slot.seat.empty && slot.seat.level >= 0
-                    x: 58; y: 28; width: 20; height: 10
+                    x: 58 * bar.f; y: 28 * bar.f; width: bar.f < 1 ? 17 : 20; height: bar.f < 1 ? 8 : 10
                     level: slot.seat.level >= 0 ? slot.seat.level : 0
                     low: !!slot.seat.batteryLow
                     charging: !!slot.seat.charging
@@ -77,23 +80,25 @@ Rectangle {
                             } }
             }
         }
-        Rectangle { visible: bar.connected > 0; width: 1; height: 30; color: Theme.c("#2a2a2e"); anchors.verticalCenter: parent.verticalCenter }
+        Rectangle { visible: bar.connected > 0; width: 1; height: 30 * bar.f; color: Theme.c("#2a2a2e"); anchors.verticalCenter: parent.verticalCenter }
         Rectangle {
             id: add
-            width: addRow.implicitWidth + 28; height: 44; radius: 22
+            width: addRow.implicitWidth + 28 * bar.f; height: 44 * bar.f; radius: height / 2
             anchors.verticalCenter: parent.verticalCenter
-            color: addMouse.containsMouse ? Theme.c("#26262a") : "transparent"
+            color: bar.call ? (addMouse.containsMouse ? Theme.c("#ff1f2d") : Theme.main) : addMouse.containsMouse ? Theme.c("#26262a") : "transparent"
             Behavior on color { ColorAnimation { duration: 120 } }
             Row {
                 id: addRow
                 anchors.centerIn: parent
-                spacing: 8
+                spacing: 8 * bar.f
+                LookIcon { visible: Theme.skin !== ""; name: "pad"; size: 20; color: bar.call ? Theme.written : Theme.ink; anchors.verticalCenter: parent.verticalCenter }
                 Rectangle {   // + in a ring
+                    visible: Theme.skin === ""
                     width: 22; height: 22; radius: 11; color: "transparent"; border.color: Theme.c("#c8c8cc"); border.width: 1.5
                     anchors.verticalCenter: parent.verticalCenter
-                    Text { anchors.centerIn: parent; text: "+"; color: Theme.c("#c8c8cc"); font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.Bold }
+                    Text { anchors.centerIn: parent; text: "+"; color: Theme.c("#c8c8cc"); font.family: Theme.family; font.pixelSize: 16; font.weight: Font.Bold }
                 }
-                Text { text: qsTr("Add controller"); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16
+                Text { text: Theme.skin !== "" && bar.connected > 2 ? qsTr("Add") : qsTr("Add controller"); color: bar.call ? Theme.written : Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: bar.f < 1 ? Theme.px(13) : 16
                        font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
             }
             MouseArea { id: addMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -109,8 +114,8 @@ Rectangle {
         readonly property var seat: bar.menuSeat >= 0 ? (controls.seats[bar.menuSeat] || ({empty: true})) : ({empty: true})
         visible: bar.menuSeat >= 0 && !seat.empty
         onVisibleChanged: if (!visible && bar.menuSeat >= 0 && seat.empty) bar.menuSeat = -1   // it went away
-        x: Math.max(0, 8 + bar.menuX - 8)
-        y: -height - 10
+        x: Math.max(0, bar.onTop ? Math.min(bar.menuX, bar.width - width) : 8 + bar.menuX - 8)
+        y: bar.onTop ? bar.height + 10 : -height - 10
         width: 290; height: menuCol.implicitHeight + 24; radius: 14
         color: Theme.c("#1b1b1e"); border.color: Theme.c("#2e2e33"); border.width: 1
         Column {
@@ -121,7 +126,7 @@ Rectangle {
             Text { width: parent.width; elide: Text.ElideRight; leftPadding: 10; bottomPadding: 6
                    text: qsTr("Player %1: %2").arg(bar.menuSeat + 1).arg(menu.seat.name || "")
                          + (menu.seat.percent >= 0 ? qsTr(" · %1%").arg(menu.seat.percent) : "")
-                   color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 13 }
+                   color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: 13 }
             MenuItem {
                 label: qsTr("Disconnect controller")
                 enabledItem: !!menu.seat.address
@@ -133,15 +138,15 @@ Rectangle {
             Text { visible: !menu.seat.address; width: parent.width; wrapMode: Text.WordWrap; leftPadding: 10; rightPadding: 6
                    text: String(menu.seat.kind || "").startsWith("joycon") ? qsTr("Turn the Joy-Cons off (hold their sync buttons) to disconnect them.")
                                                                          : qsTr("Connected by cable: unplug it to disconnect.")
-                   color: Theme.c("#6a6a72"); font.family: "Noto Sans"; font.pixelSize: 12 }
+                   color: Theme.c("#6a6a72"); font.family: Theme.family; font.pixelSize: 12 }
             // b33: a Joy-Con pair plays as one controller; separated, each Joy-Con is its own player held sideways (every Joy-Con, every game)
             MenuItem {
-                visible: menu.seat.kind === "joycon-pair"
+                visible: menu.seat.kind === "joycon-pair" || menu.seat.kind === "joycon2-pair"
                 label: qsTr("Separate Joy-Cons")
                 onPicked: { bar.menuSeat = -1; backend.setOption("joycons", "separate") }
             }
             MenuItem {
-                visible: menu.seat.kind === "joycon-left" || menu.seat.kind === "joycon-right"
+                visible: backend.options.joycons === "separate" && /^joycon2?-(left|right)$/.test(menu.seat.kind || "")   // (one alone with pairs on: nothing to join)
                 label: qsTr("Combine Joy-Cons")
                 onPicked: { bar.menuSeat = -1; backend.setOption("joycons", "pair") }
             }
@@ -149,7 +154,7 @@ Rectangle {
             MenuItem { label: qsTr("Controller tuning"); onPicked: { const s = bar.menuSeat; bar.menuSeat = -1; bar.tuneClicked(s) } }
             MenuItem { label: qsTr("Controller binds"); onPicked: { const s = bar.menuSeat; bar.menuSeat = -1; bar.bindsClicked(s) } }
             Text { visible: bar.menuNote !== ""; width: parent.width; wrapMode: Text.WordWrap; leftPadding: 10
-                   text: bar.menuNote; color: Theme.c("#ff6b74"); font.family: "Noto Sans"; font.pixelSize: 12 }
+                   text: bar.menuNote; color: Theme.c("#ff6b74"); font.family: Theme.family; font.pixelSize: 12 }
         }
     }
     component MenuItem: Rectangle {
@@ -160,7 +165,7 @@ Rectangle {
         width: menuCol.width; height: 40; radius: 10
         color: miMouse.containsMouse && enabledItem ? Theme.c("#2a2a2f") : "transparent"
         Text { anchors.verticalCenter: parent.verticalCenter; x: 10; text: mi.label
-               color: mi.enabledItem ? Theme.c("#ececee") : Theme.c("#55555c"); font.family: "Noto Sans"; font.pixelSize: 15; font.weight: Font.DemiBold }
+               color: mi.enabledItem ? Theme.c("#ececee") : Theme.c("#55555c"); font.family: Theme.family; font.pixelSize: 15; font.weight: Font.DemiBold }
         MouseArea { id: miMouse; anchors.fill: parent; hoverEnabled: true; enabled: mi.enabledItem
                     cursorShape: Qt.PointingHandCursor; onClicked: mi.picked() }
     }
@@ -169,8 +174,8 @@ Rectangle {
     Rectangle {
         visible: bar.hovered >= 0 && bar.menuSeat < 0
         readonly property var seat: bar.hovered >= 0 ? (controls.seats[bar.hovered] || ({empty: true})) : ({empty: true})
-        x: 8 + bar.hoveredX
-        y: -height - 10
+        x: bar.onTop ? Math.min(8 + bar.hoveredX, bar.width - width) : 8 + bar.hoveredX
+        y: bar.onTop ? bar.height + 10 : -height - 10
         width: tip.implicitWidth + 24; height: 34; radius: 10
         color: Theme.c("#1b1b1e"); border.color: Theme.c("#2e2e33"); border.width: 1
         Text {
@@ -184,7 +189,7 @@ Rectangle {
                                                    : qsTr(" (battery %1%)").arg(parent.seat.percent))
                      : parent.seat.battery === "wired" ? qsTr(" (cable)")
                      : parent.seat.batteryLow ? qsTr(" (battery low)") : "")
-            color: Theme.c("#e4e4e7"); font.family: "Noto Sans"; font.pixelSize: 14
+            color: Theme.c("#e4e4e7"); font.family: Theme.family; font.pixelSize: 14
         }
     }
 }

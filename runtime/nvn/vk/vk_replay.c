@@ -2219,10 +2219,22 @@ static void draw(const p_draw *dw, const p_draw_idx *di) {
             if (!im->rt_prev || f - im->rt_prev > 2) steady = 0;
         }
     }
+    // Two more kinds of draw whose skip can show for longer than its own frame (TOoT-R 4a5dec6, MIT; the second after Eglantine's description, 2026-12-30): one into a
+    // part of its target (an atlas: the target is drawn every frame, each part once), and an opaque one that only tests depth against an earlier depth pass
+    // (its shape stands in the depth, uncoloured). Waiting for those costs a pause on a first visit, so both are off (NXRT_VK_PIPE_WAIT_PARTIAL=1,
+    // NXRT_VK_PIPE_WAIT_DEPTH_EQUAL=1); how many of either were skipped goes to the log (below)
+    static int w_part = -1, w_deq; if (w_part < 0) { const char *e = getenv("NXRT_VK_PIPE_WAIT_DEPTH_EQUAL"); w_deq = e && *e == '1'; e = getenv("NXRT_VK_PIPE_WAIT_PARTIAL"); w_part = e && *e == '1'; }
+    int partial = P.ncolor && (uint64_t)sc.extent.width * sc.extent.height * 10 < (uint64_t)tw * th * 9;
+    int depth_eq = P.ncolor && P.hd && S->ds.dt && !S->ds.dw && vkp_compare(S->ds.df) == VK_COMPARE_OP_EQUAL;
+    if ((partial && w_part) || (depth_eq && w_deq)) steady = 0;
     vkp_set_must_wait(!steady);
     VkPipeline pipe = vkp_graphics(&k, &layout);
     vkp_set_must_wait(0);
-    if (!pipe) { g_st.skip_no_pipeline++; g_st.draws_skipped++; return; }
+    if (!pipe) { g_st.skip_no_pipeline++; g_st.draws_skipped++;
+        static uint64_t n_part, n_deq, next = 1; n_part += (uint64_t)partial; n_deq += (uint64_t)depth_eq;
+        if (n_part + n_deq >= next) { next = 4 * (n_part + n_deq); VKLOG("draws skipped for want of a pipeline so far: %llu into a part of their target, %llu that only test depth for equality (of %llu)",
+            (unsigned long long)n_part, (unsigned long long)n_deq, (unsigned long long)g_st.skip_no_pipeline); }
+        return; }
     if (pipe != g_last_pipe) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); g_last_pipe = pipe;
         // a pipeline without some of the draws' dynamic states (vk_pipe.c: no blend state without colour targets, no topology, restart or vertex input in a mesh pipeline)
         // applies its static values: what g_ds holds for those no longer counts

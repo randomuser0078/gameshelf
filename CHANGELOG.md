@@ -4,6 +4,67 @@ What changed for players in each version. The version is shown in Game Shelf's H
 and in Copy diagnostics: please name it in a bug report. (CHANGELOG.txt is the developer log of the SwitchRecomp base
 this project grew from.)
 
+## 0.1.27 (2027-01-01)
+
+- Classic, the shelf of game cases, has been polished. Home screen: the game's name is calmer, with a line saying when it was last
+  played; the cases mirror faintly in the floor and the red line lights up under the case you point at; Add Game is an empty place
+  on the shelf; the time and the button hints are on screen. Options, Help and the other panels come up softly over a darker
+  shelf, fade where they scroll, and say at the foot what the buttons do. Pause menu: the red line lights the card, button hints
+  are round, and volume, sensitivity and the other number rows show a level.
+- Switch Sports Resort, Skateboarding: the sport is made for the Switch 2 Joy-Con's mouse sensor. Without one it is played another
+  way, and a page now says how when the sport starts (pull the right stick down to push off, hold R to jump, tilt to turn, hold ZR
+  to brake), in the look you chose. Okay closes it; Don't remind me again keeps it away for good.
+- Game Shelf can update itself: Help > About > Check for updates. It asks the release page only when you press the button; Update
+  downloads the new release, checks it against the release's SHA256SUMS and tries it, and Restart Game Shelf switches to it. The
+  AppImage or the release folder keeps its name; the version you had is kept beside it as <name>.old-<version>. Games, saves and
+  settings are not touched. A developer's build is left alone.
+- Switch 2 Joy-Cons over Bluetooth (0.1.23) have their own page: docs/JOYCON2.md says how to switch them on.
+- The first public release since 0.1.20: it brings everything listed under 0.1.21 to 0.1.26 below, among it five new looks for the
+  home screen and the pause menu (Layers, Dial, Clean, Cinema, Glass).
+
+## 0.1.26 (2026-12-31)
+
+- Two more looks, in Options > Settings > Look: Cinema (the game fills the screen, its name large at the bottom) and Glass (the names on
+  a pane of frosted glass; in a game, the pause menu's pane blurs the picture behind it). Both work in Dark and Light Mode.
+- Options, Help and the other panels wear the chosen look, and Add controller is easier to find on the looks' home screens.
+- In a look, words on a light game colour are black where white would be hard to read.
+
+## 0.1.25 (2026-12-30)
+
+- Three more looks for the home screen and the pause menu, in Options > Settings > Look: Layers (every game a slanted strip of its own
+  picture), Dial (a metal dial with the game in its lens) and Clean (names on one side, the game on the other). Each works in Dark and
+  Light Mode. Classic, the shelf of game cases, stays the default. A look arrives with its own animation, and the pause menu follows
+  from the next start of a game; the look cannot be changed while a game is running.
+
+## 0.1.24 (2026-12-30)
+
+- NVIDIA graphics cards: a game could crash about 4 seconds after it started, roughly one start in nine (seen in Star Fox and in
+  Ocarina of Time). The cause is a timing fault in NVIDIA's driver when the picture output is set up a second time; Game Shelf now
+  prepares the driver at the start so that it cannot happen. NXRT_VK_SC_GUARD=0 switches this off.
+- The log says what asked for the picture output to be set up again.
+
+## 0.1.23 (2026-12-30)
+
+- Under test, off by default (SWR_JOY2_BLE=1 in a game's .env file): Switch 2 Joy-Cons over Bluetooth, in games and on the home
+  screen, as a pair or one each, with motion, HD rumble (each Joy-Con its own side) and the real mouse sensor. Combine Joy-Cons and
+  Separate Joy-Cons work as for Switch 1 Joy-Cons, and a mode that takes pairs only asks to combine them. Hold Sync on each the first
+  time; with SWR_JOY2_BOND=1 it is then paired with this PC, and a press of a button connects it from then on. The PC's Bluetooth
+  timing must be set first (docs to come).
+- The check tool (tools/runtime_check.py) now fails a run whose picture stood still, or whose recorded input came late.
+
+## 0.1.22 (2026-12-30)
+
+- Under test, off by default (SWR_SAVE_TX=1 in a game's .env file): a game that dies in the middle of saving finds its last whole
+  save at the next start instead of a mix of two.
+
+## 0.1.21 (2026-12-30)
+
+- Switch Sports Resort: Swap Body Type > Mii no longer crashes. Create adds a stock Mii, kept with the save. There is no Mii
+  editor, and Mii heads are not drawn (they are the console's own files).
+- Sound: loud moments are turned down smoothly instead of being cut off, and the reverb of 5.1 mixes is right.
+- The button that closes the pause menu no longer reaches the game for players 2 to 4 or a Joy-Con on its own.
+- A moment without graphics memory no longer freezes the game for good.
+
 ## 0.1.20 (2026-12-29)
 
 - Cheats are now part of Game Shelf: an optional Cheats page in the pause menu for Ocarina of Time, Pokémon Legends: Z-A,

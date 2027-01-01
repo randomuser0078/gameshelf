@@ -24,7 +24,7 @@ enum {
   OVK_END,
   OVK_SHIFT
 };
-enum { OVL_PAGE_MAIN, OVL_PAGE_SETTINGS, OVL_PAGE_CONTROLS, OVL_PAGE_QUIT, OVL_PAGE_PLAYERS, OVL_PAGE_AV, OVL_PAGE_TUNE, OVL_PAGE_PAIR, OVL_PAGE_CHEATS, OVL_PAGE_CHEATPICK, OVL_PAGE_CASK, OVL_PAGE_INPUT, OVL_PAGE_KBM, OVL_PAGES };
+enum { OVL_PAGE_MAIN, OVL_PAGE_SETTINGS, OVL_PAGE_CONTROLS, OVL_PAGE_QUIT, OVL_PAGE_PLAYERS, OVL_PAGE_AV, OVL_PAGE_TUNE, OVL_PAGE_PAIR, OVL_PAGE_CHEATS, OVL_PAGE_CHEATPICK, OVL_PAGE_CASK, OVL_PAGE_INPUT, OVL_PAGE_KBM, OVL_PAGE_TIP, OVL_PAGES };
 
 /* main.c */
 void ovl_init(const char* title);
@@ -33,6 +33,8 @@ void ovl_ini(const char* key, const char* value);   /* overlay, overlay_fps */
 int ovl_ready(void);                          /* the Vulkan present draws the overlay */
 int ovl_modal(void);                          /* the pause menu or the keyboard is open: the game gets no input */
 int ovl_paused(void);                         /* the game is held (pause menu) or waits for text (keyboard) */
+#define OVL_HAS_TIP 1
+void ovl_tip_skate(void);                      /* any thread: the game reads the Joy-Con 2 mouse and the player has none: the "how to play" page opens once */
 void ovl_menu(int page);                       /* open the pause menu on a page (Esc: main, F1: controls) */
 void ovl_fps_cycle(void);                      /* F6: off, FPS, FPS + frame graph */
 int ovl_key(int key, uint32_t ch);            /* a key press: key = OVK_*, or OVK_NONE with ch = a typed character. 1 = taken */
@@ -95,9 +97,11 @@ void backend_tune_set(int seat, const PadTune* t); /* t->id must be the seat's c
 int backend_tune_motion(int seat);                 /* 1: that controller has motion sensors */
 void backend_tune_rumble_test(int seat);           /* a short rumble at the controller's strength */
 int backend_tune_live(int seat, int32_t ax[6], uint64_t* pb); /* its raw sticks / triggers (SDL: y down) and buttons by position */
+int backend_tune_s2(int seat); /* 1: the Joy-Con in the seat is a Switch 2 one (drawn as such) */
 int backend_tune_kind(int seat, uint32_t* xheld); /* its type for the live test's drawing ('p' 'x' 's' 'J' 'L' 'R' 'g'), Home / Capture */
 /* tests (SWR_OVL_SCRIPT pad2:HEX .. pad4:HEX): buttons for player seat + 1 for one poll, read by the backend */
 uint64_t ovl_script_player(int seat);
+uint64_t ovl_suppress_seat(int lone, int seat, uint64_t b); /* b without the buttons still held from before a menu closed */
 
 /* the present thread (runtime/nvn/vk/vk_present.c declares these weak: the NVN layer also builds without the runtime) */
 typedef struct {
@@ -106,10 +110,13 @@ typedef struct {
   int x0, y0, x1, y1; /* the part changed since the last compose (x1 <= x0: nothing to upload) */
   int draw; /* anything to draw at all */
   float dim, alpha; /* the game picture darkened by dim (0..1); the canvas shown at alpha */
+  float shift; /* the game picture moved right by this many pixels (Clean's pause menu; 0 otherwise) */
+  float glass[6]; /* Glass's pause menu: the pane the game shows through out of focus (x0, y0, x1, y1, corner radius, blur radius, in pixels); all 0 otherwise */
 } swr_ovl_frame;
 int swr_ovl_compose(int w, int h, int game_frame, swr_ovl_frame* f);
 int swr_ovl_needs_present(void); /* paused and something changed: the present thread shows the last frame again */
 int swr_ovl_wait_ms(void); /* how long the present thread may sleep before asking again */
 void swr_ovl_hold(void); /* the game's nvnWindowAcquireTexture: waits here while the pause menu is open */
+void swr_ovl_no_glass(void); /* the graphics chip could not make the blur: the pane is drawn darker */
 int swr_ovl_muted(void); /* audio: silence while paused */
 #endif

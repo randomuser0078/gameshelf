@@ -1,6 +1,7 @@
 #include <cerrno>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include <QColor>
 #include <QCoreApplication>
 #include <algorithm>
 #include "library.h"
@@ -269,6 +270,16 @@ QString recompPath(const QString &key, const QString &fallback) {
     return QDir::cleanPath(expandHome(repo));
 }
 
+QString deepColour(const QString &accent) {
+    const QColor c = QColor::fromString(accent);
+    if (!c.isValid() || c.hslHueF() < 0)
+        return QStringLiteral("#26282e");
+    float hue = c.hslHueF() * 360;
+    if (hue > 32 && hue < 75)
+        hue = 18;
+    return QColor::fromHslF(hue / 360, qMin(c.hslSaturationF(), 0.72f), 0.22f).name();
+}
+
 QVariantMap Game::toMap() const {
     return {
         {"id", id},
@@ -276,6 +287,7 @@ QVariantMap Game::toMap() const {
         {"spineTop", spineTop},
         {"spineTitle", spineTitle},
         {"accent", accent},
+        {"deep", deep},
         {"description", description},
         {"titleId", titleId},
         {"console", console},
@@ -322,6 +334,7 @@ Library Library::load(const QString &dataDirectory) {
     library.padTuning = root.value("padTuning").toString();
     library.sounds = root.value("sounds").toString();
     library.appearance = root.value("appearance").toString();
+    library.look = root.value("look").toString();
     library.order = root.value("order").toString();
     library.joycons = root.value("joycons").toString();
     library.memory = root.value("memory").toString();
@@ -343,6 +356,9 @@ Library Library::load(const QString &dataDirectory) {
         game.spineTop = o.value("spineTop").toString();
         game.spineTitle = o.value("spineTitle").toString(game.title);
         game.accent = o.value("accent").toString("#dc1f26");
+        game.deep = o.value("deep").toString();
+        if (!QColor::isValidColorName(game.deep))
+            game.deep = deepColour(game.accent);
         game.description = o.value("description").toString();
         game.exe = resolve(o.value("exe").toString());
         game.cover = resolve(o.value("cover").toString());

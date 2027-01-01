@@ -8,6 +8,7 @@
 #include "present_vert.h"
 #include "present_frag.h"
 #include "overlay_frag.h"
+#include "glass_frag.h"
 #include "../../overlay.h"   // the in-game overlay (runtime/overlay.c): weak here, the NVN layer also builds without the runtime
 #include <math.h>
 #ifdef _WIN32
@@ -39,7 +40,8 @@ static struct {
     int sharp; float sharpness;   // NXRT_VK_UPSCALE=sharp (the default) / standard, NXRT_VK_SHARPNESS 0..1: present.frag's sharp upscale when the window is larger
     // the in-game overlay: made the first time it shows something. One image the window's size, a staging buffer and a descriptor set per frame slot
     struct { VkPipeline pipe; VkFormat pipe_fmt; VkImage img; vk_alloc mem; VkImageView view; uint32_t w, h; VkDescriptorPool dp;
-             VkDescriptorSet ds[NFR]; VkImageView ds_view[NFR]; VkBuffer stg[NFR]; vk_alloc stg_mem[NFR]; size_t stg_size[NFR]; int failed; } ov;
+             VkDescriptorSet ds[NFR]; VkImageView ds_view[NFR]; VkBuffer stg[NFR]; vk_alloc stg_mem[NFR]; size_t stg_size[NFR]; int failed;
+             VkPipeline glass; VkFormat glass_fmt; int glass_failed; } ov;
     pq_item last; int have_last;   // the last frame shown: shown again while the game is paused under the menu
 } g_p;
 // the pause menu's Vsync waiting for the present thread (vkp_set_mode, below); -1 none. __atomic: the layer's builtins
@@ -49,6 +51,7 @@ int vkp_modes(void) { return __atomic_load_n(&g_modes_seen, __ATOMIC_ACQUIRE); }
 extern int swr_ovl_compose(int w, int h, int game_frame, swr_ovl_frame *f) __attribute__((weak));
 extern int swr_ovl_needs_present(void) __attribute__((weak));
 extern int swr_ovl_wait_ms(void) __attribute__((weak));
+extern void swr_ovl_no_glass(void) __attribute__((weak));
 
 static uint64_t t0_ns;
 
@@ -85,11 +88,9 @@ static int make_pipeline(VkFormat fmt) {
     return 0;
 }
 
-// The overlay's pipeline: the present's vertex shader over the whole window, overlay.frag, premultiplied blending
-static int make_ov_pipeline(VkFormat fmt) {
-    if (g_p.ov.pipe && g_p.ov.pipe_fmt == fmt) return 0;
-    if (g_p.ov.pipe) { vkDestroyPipeline(g_vk.dev, g_p.ov.pipe, NULL); g_p.ov.pipe = VK_NULL_HANDLE; }
-    VkShaderModule vs = shader(present_vert_spv, sizeof present_vert_spv), fs = shader(overlay_frag_spv, sizeof overlay_frag_spv);
+// The overlay's pipeline (and the Glass look's pane): the present's vertex shader, a fragment shader of its own, premultiplied blending
+static VkResult make_blend_pipeline(VkFormat fmt, const uint32_t *code, size_t bytes, VkPipeline *out) {
+    VkShaderModule vs = shader(present_vert_spv, sizeof present_vert_spv), fs = shader(code, bytes);
     VkPipelineShaderStageCreateInfo st[2] = {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", NULL}};
@@ -107,10 +108,26 @@ static int make_ov_pipeline(VkFormat fmt) {
     VkPipelineRenderingCreateInfo ri = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
     VkGraphicsPipelineCreateInfo pci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, 2, st, &vi, &ia, NULL, &vp, &rs, &ms, NULL, &cb, &ds, g_p.pl,
                                         VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
-    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pci, NULL, &g_p.ov.pipe);
+    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pci, NULL, out);
     vkDestroyShaderModule(g_vk.dev, vs, NULL); vkDestroyShaderModule(g_vk.dev, fs, NULL);
+    return r;
+}
+static int make_ov_pipeline(VkFormat fmt) {
+    if (g_p.ov.pipe && g_p.ov.pipe_fmt == fmt) return 0;
+    if (g_p.ov.pipe) { vkDestroyPipeline(g_vk.dev, g_p.ov.pipe, NULL); g_p.ov.pipe = VK_NULL_HANDLE; }
+    VkResult r = make_blend_pipeline(fmt, overlay_frag_spv, sizeof overlay_frag_spv, &g_p.ov.pipe);
     if (r != VK_SUCCESS) { VKRED("cannot create the overlay pipeline (%d): no overlay", r); g_p.ov.failed = 1; return -1; }
     g_p.ov.pipe_fmt = fmt;
+    return 0;
+}
+// The Glass look's frosted pane (2026-12-31): made when its pause menu is first shown, by nothing else. Without it the menu draws a darker pane
+static int make_glass_pipeline(VkFormat fmt) {
+    if (g_p.ov.glass_failed) return -1;
+    if (g_p.ov.glass && g_p.ov.glass_fmt == fmt) return 0;
+    if (g_p.ov.glass) { vkDestroyPipeline(g_vk.dev, g_p.ov.glass, NULL); g_p.ov.glass = VK_NULL_HANDLE; }
+    VkResult r = make_blend_pipeline(fmt, glass_frag_spv, sizeof glass_frag_spv, &g_p.ov.glass);
+    if (r != VK_SUCCESS) { VKRED("cannot create the glass pipeline (%d): the pause menu goes without its blur", r); g_p.ov.glass = VK_NULL_HANDLE; g_p.ov.glass_failed = 1; if (swr_ovl_no_glass) swr_ovl_no_glass(); return -1; }
+    g_p.ov.glass_fmt = fmt;
     return 0;
 }
 // A resize waits for nothing (2026-12-06, Super+F during play, NVIDIA; the installed runtime too). It used to drain the whole queue while holding
@@ -148,7 +165,7 @@ static int ov_image(uint32_t w, uint32_t h) {
     return 1;
 }
 // The overlay's part of a present, before the rendering starts: the changed rectangle to the image. -> 1 when it has something to draw
-static int ov_prepare(frame_t *f, int fslot, VkCommandBuffer cb, int game_frame, float *dim, float *alpha) {
+static int ov_prepare(frame_t *f, int fslot, VkCommandBuffer cb, int game_frame, float *dim, float *alpha, float *shift, float glass[6]) {
     if (!swr_ovl_compose || g_p.ov.failed) return 0;
     swr_ovl_frame of;
     if (!swr_ovl_compose((int)g_p.ext.width, (int)g_p.ext.height, game_frame, &of)) return 0;
@@ -184,7 +201,7 @@ static int ov_prepare(frame_t *f, int fslot, VkCommandBuffer cb, int game_frame,
         VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g_p.ov.ds[fslot], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &dii, NULL, NULL};
         vkUpdateDescriptorSets(g_vk.dev, 1, &w, 0, NULL); g_p.ov.ds_view[fslot] = g_p.ov.view;
     }
-    (void)f; *dim = of.dim; *alpha = of.alpha;
+    (void)f; *dim = of.dim; *alpha = of.alpha; *shift = of.shift; memcpy(glass, of.glass, sizeof of.glass);
     return 1;
 }
 
@@ -232,6 +249,7 @@ static void ov_retire_image(void) {   // the overlay image at the old size set a
     g_p.ov.view = VK_NULL_HANDLE; g_p.ov.img = VK_NULL_HANDLE; memset(&g_p.ov.mem, 0, sizeof g_p.ov.mem); g_p.ov.w = g_p.ov.h = 0;
 }
 
+static const char *g_stale_why = "start";   // what asked for the swapchain (the log line)
 // (Re)creates the swapchain at the window's current drawable size; 0 = usable, 1 = not now (minimized, zero size), -1 = failed
 static int make_swapchain(void) {
     VkSurfaceCapabilitiesKHR caps;
@@ -294,8 +312,8 @@ static int make_swapchain(void) {
     }
     g_p.cap_ok = (usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     g_p.stale = 0;
-    VKLOG("swapchain %ux%u, %u images, format %d, %s", ext.width, ext.height, g_p.nimg, g_p.fmt,
-          g_p.mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : g_p.mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "FIFO (vsync)");
+    VKLOG("swapchain %ux%u, %u images, format %d, %s (%s, present %llu)", ext.width, ext.height, g_p.nimg, g_p.fmt,
+          g_p.mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : g_p.mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "FIFO (vsync)", g_stale_why, (unsigned long long)g_presents);
     return make_pipeline(g_p.fmt) ? -1 : 0;
 }
 
@@ -369,8 +387,9 @@ static void sleep_until(uint64_t t) {
 
 // One present: acquire, draw the source (or the test pattern) letterboxed into the swapchain image, submit after the frame's GPU work, present
 static int present_one(const pq_item *it, int repeat) {
+    { static int every = -1, n; if (every < 0) every = vkc_int("test_recreate", 0); if (every > 0 && g_p.sc && ++n % every == 0) { g_p.stale = 1; g_stale_why = "test"; } }   // NXRT_VK_TEST_RECREATE=N: again every N presents
     { int rq = __atomic_exchange_n(&g_mode_req, -1, __ATOMIC_ACQ_REL); if (rq >= 0 && rq != g_p.want_mode) { g_p.want_mode = rq; g_p.pick_mode = 1; g_p.stale = 1; } }
-    if (g_p.stale || vkw_resize_serial() != g_p.resize_seen) { g_p.resize_seen = vkw_resize_serial(); int r = make_swapchain(); if (r) return r; }
+    if (g_p.stale || vkw_resize_serial() != g_p.resize_seen) { if (!g_p.stale) g_stale_why = "window resized"; g_p.resize_seen = vkw_resize_serial(); int r = make_swapchain(); if (r) return r; }
     if (!g_p.sc) return 1;
     vkf_poll();
     int fslot = g_p.fi; frame_t *f = &g_p.fr[g_p.fi]; g_p.fi = (g_p.fi + 1) % NFR;
@@ -381,9 +400,9 @@ static int present_one(const pq_item *it, int repeat) {
     VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_p.sc, 250000000ull, f->acq, VK_NULL_HANDLE, &idx);
     uint64_t acq = now_ns() - a0; g_p.acq_ns += acq;
     if (vkperf_enabled) g_p.perf.acquire += acq;
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) { g_p.stale = 1; f->used = 0; vkDestroySemaphore(g_vk.dev, f->acq, NULL); VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(g_vk.dev, &sci, NULL, &f->acq); return 1; }
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) { g_p.stale = 1; g_stale_why = "acquire: out of date"; f->used = 0; vkDestroySemaphore(g_vk.dev, f->acq, NULL); VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(g_vk.dev, &sci, NULL, &f->acq); return 1; }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { f->used = 0; return 1; }
-    if (r == VK_SUBOPTIMAL_KHR) g_p.stale = 1;
+    if (r == VK_SUBOPTIMAL_KHR) { g_p.stale = 1; g_stale_why = "acquire: suboptimal"; }
 
     vkp_source src = {0}; int have = it->serial && g_p.resolve && g_p.resolve(it->serial, &src) && src.view;
     float pw = have ? (float)src.w : 1920.0f, ph = have ? (float)src.h : 1080.0f, u0 = 0, v0 = 0, u1 = 1, v1 = 1;
@@ -404,7 +423,10 @@ static int present_one(const pq_item *it, int repeat) {
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
     vkBeginCommandBuffer(f->cb, &bi);
     int cap = atomic_load(&g_p.cap_want) && g_p.cap_ok && g_p.cap_buf, fl = have && g_p.cap_ok && vkf_wants();
-    float ov_dim = 0, ov_alpha = 1; int ov = !cap && ov_prepare(f, fslot, f->cb, !repeat && have, &ov_dim, &ov_alpha);   // a screenshot is taken without the overlay
+    float ov_dim = 0, ov_alpha = 1, ov_shift = 0, gl[6] = {0}; int ov = !cap && ov_prepare(f, fslot, f->cb, !repeat && have, &ov_dim, &ov_alpha, &ov_shift, gl);   // a screenshot is taken without the overlay
+    if (ov && ov_shift >= 1 && ov_shift < W) {   // the pause menu's Clean look: the picture moved right, cut at the window's edge
+        float dx = floorf(ov_shift), x1 = fminf(vp.x + dx + vw, W); vp.x += dx; sc.offset.x = (int32_t)vp.x; sc.extent.width = x1 > vp.x ? (uint32_t)(x1 - vp.x) : 0;
+    }
     vk_image_barrier(f->cb, g_p.img[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, g_p.view[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, VK_NULL_HANDLE,
@@ -418,6 +440,18 @@ static int present_one(const pq_item *it, int repeat) {
     float pc[12] = {u0, v0, u1, v1, mode, (float)(atomic_load(&g_p.count) + 1), pw, ph, g_p.sharpness, 0, 0, 0};
     vkCmdPushConstants(f->cb, g_p.pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
     if (have || !repeat) vkCmdDraw(f->cb, 3, 1, 0, 0);   // shown again with its texture gone: black under the menu, not the test pattern
+    if (ov && have && gl[2] > gl[0] && gl[3] > gl[1] && !make_glass_pipeline(g_p.pipe_fmt)) {   // the Glass look's pane: the picture out of focus in a box
+        float bx0 = fmaxf(floorf(gl[0]) - 1, 0), by0 = fmaxf(floorf(gl[1]) - 1, 0), bx1 = fminf(ceilf(gl[2]) + 1, W), by1 = fminf(ceilf(gl[3]) + 1, H);
+        if (bx1 > bx0 && by1 > by0) {
+            VkViewport gvp = {0, 0, W, H, 0, 1}; VkRect2D gsc = {{(int32_t)bx0, (int32_t)by0}, {(uint32_t)(bx1 - bx0), (uint32_t)(by1 - by0)}};
+            float du = (u1 - u0) / vp.width, dv = (v1 - v0) / vp.height, gx = u0 - vp.x * du, gy = v0 - vp.y * dv;   // the source rectangle stretched to the whole window
+            float gpc[12] = {gx, gy, gx + W * du, gy + H * dv, gl[0], gl[1], gl[2], gl[3], gl[4], fabsf(gl[5] * du), fabsf(gl[5] * dv), ov_alpha};
+            vkCmdBindPipeline(f->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_p.ov.glass);
+            vkCmdSetViewport(f->cb, 0, 1, &gvp); vkCmdSetScissor(f->cb, 0, 1, &gsc);
+            vkCmdPushConstants(f->cb, g_p.pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof gpc, gpc);
+            vkCmdDraw(f->cb, 3, 1, 0, 0);
+        }
+    }
     if (ov) {
         VkViewport ovp = {0, 0, W, H, 0, 1}; VkRect2D osc = {{0, 0}, g_p.ext};
         vkCmdBindPipeline(f->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_p.ov.pipe);
@@ -463,7 +497,8 @@ static int present_one(const pq_item *it, int repeat) {
     f->used = r == VK_SUCCESS;
     if (f->used) { g_presents++; retired_collect(); }   // things set aside at a resize, 8 presents on
     if (r != VK_SUCCESS) { VKRED("present submit failed (%d)", r); vk_lost("a present", r); return -1; }
-    if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR) g_p.stale = 1;
+    if (pr == VK_ERROR_OUT_OF_DATE_KHR) { g_p.stale = 1; g_stale_why = "present: out of date"; }
+    if (pr == VK_SUBOPTIMAL_KHR) { g_p.stale = 1; g_stale_why = "present: suboptimal"; }   // NVIDIA: at the 3rd present of nearly every start
     if (cap) {
         vkWaitForFences(g_vk.dev, 1, &f->fence, VK_TRUE, UINT64_MAX);
         size_t n = (size_t)g_p.ext.width * g_p.ext.height;
@@ -611,6 +646,7 @@ void vkp_shutdown(void) {
     if (g_p.sc) vkDestroySwapchainKHR(g_vk.dev, g_p.sc, NULL);
     if (g_p.pipe) vkDestroyPipeline(g_vk.dev, g_p.pipe, NULL);
     if (g_p.ov.pipe) vkDestroyPipeline(g_vk.dev, g_p.ov.pipe, NULL);
+    if (g_p.ov.glass) vkDestroyPipeline(g_vk.dev, g_p.ov.glass, NULL);
     ov_free_image();
     for (int i = 0; i < NFR; i++) if (g_p.ov.stg[i]) { vkDestroyBuffer(g_vk.dev, g_p.ov.stg[i], NULL); vk_free_mem(&g_p.ov.stg_mem[i]); }
     if (g_p.ov.dp) vkDestroyDescriptorPool(g_vk.dev, g_p.ov.dp, NULL);

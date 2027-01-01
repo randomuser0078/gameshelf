@@ -28,7 +28,7 @@ Column {
         x: indent
         width: parent ? parent.width - indent : 0
         wrapMode: Text.WordWrap
-        color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: list.fontPx - 2
+        color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: list.fontPx - 2
     }
     component FolderLink: Text {
         id: fl
@@ -37,7 +37,7 @@ Column {
         x: indent
         bottomPadding: 6
         color: flMouse.containsMouse ? Theme.c("#ff5a66") : Theme.c("#ff3d4a")
-        font.family: "Noto Sans"; font.pixelSize: list.fontPx - 1; font.weight: Font.DemiBold
+        font.family: Theme.family; font.pixelSize: list.fontPx - 1; font.weight: Theme.wt(Font.DemiBold)
         font.underline: flMouse.containsMouse
         MouseArea { id: flMouse; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: fl.clicked() }
@@ -82,7 +82,7 @@ Column {
         visible: list.showWaiting && list.rows.length === 0 && !list.reported
         spacing: 12
         SetupMark { state_: "checking"; anchors.verticalCenter: parent.verticalCenter }
-        Text { text: qsTr("Looking at this PC…"); color: Theme.c("#9a9aa2"); font.family: "Noto Sans"; font.pixelSize: list.fontPx
+        Text { text: qsTr("Looking at this PC…"); color: Theme.c("#9a9aa2"); font.family: Theme.family; font.pixelSize: list.fontPx
                anchors.verticalCenter: parent.verticalCenter }
     }
 
@@ -102,7 +102,7 @@ Column {
                 topPadding: row.index === 0 ? 0 : 14
                 bottomPadding: 6
                 text: { for (const g of list.groups) if (g.key === (row.c.for || "play")) return g.head; return "" }
-                color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 12; font.weight: Font.Bold; font.letterSpacing: 1.8
+                color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(12); font.weight: Theme.wt(Font.Bold); font.letterSpacing: 1.8
             }
             Item {
                 width: parent.width
@@ -115,7 +115,7 @@ Column {
                     wrapMode: Text.WordWrap; textFormat: Text.StyledText
                     text: "<b>" + row.c.title + "</b>&nbsp;&nbsp;<font color=\"" + (row.shown ? Theme.hex("#9a9aa2") : Theme.hex("#5e5e66")) + "\">"
                           + (row.shown ? (row.c.detail || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") : qsTr("checking…")) + "</font>"
-                    color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: list.fontPx
+                    color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: list.fontPx
                 }
             }
             // what to do: only for what is missing or needs a look, as text that can be selected and copied
@@ -127,8 +127,8 @@ Column {
                 readOnly: true; selectByMouse: true; wrapMode: TextEdit.WordWrap
                 text: "→ " + row.c.fix
                 color: row.st === "missing" ? Theme.c("#ffb3b8") : Theme.c("#c8c8cc")
-                selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.c("white")
-                font.family: "Noto Sans"; font.pixelSize: list.fontPx - 1
+                selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.written
+                font.family: Theme.family; font.pixelSize: list.fontPx - 1
             }
             // the two folders, told apart (2026-12-02): the games folder is where Game Shelf BUILDS the playable games; the
             // game files are the person's own dumps, which Add Game lists. Each says what it is for and can be changed here
@@ -160,7 +160,7 @@ Column {
                                + (backend.foundPackages.length === 1 ? qsTr(", 1 game file") : backend.foundPackages.length > 1
                                   ? qsTr(", %1 game files").arg(backend.foundPackages.length) : qsTr(", none in it yet")))
                           + "</font>"
-                    color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: list.fontPx
+                    color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: list.fontPx
                 }
             }
             FolderNote {

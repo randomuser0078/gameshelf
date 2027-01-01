@@ -46,5 +46,32 @@
         <file alias="fonts/NotoSans-Medium.ttf">../fonts/NotoSans-Medium.ttf</file>
         <file alias="fonts/NotoSans-Bold.ttf">../fonts/NotoSans-Bold.ttf</file>
         <file alias="fonts/NotoSans-Black.ttf">../fonts/NotoSans-Black.ttf</file>
+        <file alias="LookBase.qml">LookBase.qml</file>
+        <file alias="LookLayers.qml">LookLayers.qml</file>
+        <file alias="LookDial.qml">LookDial.qml</file>
+        <file alias="LookClean.qml">LookClean.qml</file>
+        <file alias="LookCinema.qml">LookCinema.qml</file>
+        <file alias="LookGlass.qml">LookGlass.qml</file>
+        <file alias="LookIcon.qml">LookIcon.qml</file>
+        <file alias="LookIcons.js">LookIcons.js</file>
+        <file alias="LookHints.qml">LookHints.qml</file>
+        <file alias="LookStat.qml">LookStat.qml</file>
+        <file alias="LookSwap.qml">LookSwap.qml</file>
+        <file alias="PanelSide.qml">PanelSide.qml</file>
+        <file alias="AddPanel.qml">AddPanel.qml</file>
+        <file alias="AboutPanel.qml">AboutPanel.qml</file>
+        <file alias="generated/dial-bezel.png">generated/dial-bezel.png</file>
+        <file alias="generated/dial-grip.png">generated/dial-grip.png</file>
+        <file alias="generated/dial-ring.png">generated/dial-ring.png</file>
+        <file alias="generated/dial-glass.png">generated/dial-glass.png</file>
+        <file alias="fonts/BarlowCondensed-Medium.ttf">../fonts/BarlowCondensed-Medium.ttf</file>
+        <file alias="fonts/BarlowCondensed-SemiBold.ttf">../fonts/BarlowCondensed-SemiBold.ttf</file>
+        <file alias="fonts/BarlowCondensed-Bold.ttf">../fonts/BarlowCondensed-Bold.ttf</file>
+        <file alias="fonts/BarlowCondensed-ExtraBold.ttf">../fonts/BarlowCondensed-ExtraBold.ttf</file>
+        <file alias="fonts/Lexend-Light.ttf">../fonts/Lexend-Light.ttf</file>
+        <file alias="fonts/Lexend-Medium.ttf">../fonts/Lexend-Medium.ttf</file>
+        <file alias="fonts/Lexend-SemiBold.ttf">../fonts/Lexend-SemiBold.ttf</file>
+        <file alias="fonts/Geist-Regular.ttf">../fonts/Geist-Regular.ttf</file>
+        <file alias="fonts/Geist-Medium.ttf">../fonts/Geist-Medium.ttf</file>
     </qresource>
 </RCC>

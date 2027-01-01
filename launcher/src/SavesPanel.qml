@@ -16,8 +16,10 @@ PanelFrame {
     property string importFile: ""  // b28: the file waiting for "Yes, use this save"
 
     title: qsTr("Earlier saves")
+    menuHead: shortTitle(gameTitle)
     subtitle: qsTr("%1 · Game Shelf keeps a copy of your save each time the game starts, if it changed (the last 10 are kept). Putting one back keeps your current save here too, so you can always return to it.").arg(gameTitle)
     maxWidth: 860
+    icon: "save"
 
     function load() { saves = gameIndex >= 0 ? backend.listSaves(gameIndex) : []; pending = ""; importFile = "" }
     // visible and gameIndex follow the same value in Main: whichever changes last loads the list
@@ -84,9 +86,9 @@ PanelFrame {
             anchors.left: parent.left; anchors.leftMargin: 18; anchors.right: importActions.left; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
             spacing: 3
             Text { width: parent.width; elide: Text.ElideMiddle; text: panel.fileName(panel.importFile); color: Theme.c("#ececee")
-                   font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                   font.family: Theme.family; font.pixelSize: Theme.px(16); font.weight: Theme.wt(Font.DemiBold) }
             Text { width: parent.width; wrapMode: Text.WordWrap; text: qsTr("Use this save? Your current save is kept in this list.")
-                   color: Theme.c("#ff8a92"); font.family: "Noto Sans"; font.pixelSize: 13 }
+                   color: Theme.c("#ff8a92"); font.family: Theme.family; font.pixelSize: Theme.px(13) }
         }
         Row {
             id: importActions
@@ -115,9 +117,9 @@ PanelFrame {
             anchors.centerIn: parent
             spacing: 4
             Text { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("No earlier saves yet")
-                   color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                   color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(16); font.weight: Theme.wt(Font.DemiBold) }
             Text { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("The first one is kept the next time you start the game.")
-                   color: Theme.c("#9a9aa2"); font.family: "Noto Sans"; font.pixelSize: 14 }
+                   color: Theme.c("#9a9aa2"); font.family: Theme.family; font.pixelSize: Theme.px(14) }
         }
     }
 
@@ -144,7 +146,7 @@ PanelFrame {
                 color: modelData.current ? Theme.c("#16301f") : Theme.c("#232327")
                 border.color: modelData.current ? Theme.c("#2f9e5a") : Theme.c("#33333a"); border.width: 1
                 Text { anchors.centerIn: parent; text: index + 1; color: modelData.current ? Theme.c("#3ccf7a") : Theme.c("#a8a8b0")
-                       font.family: "Noto Sans"; font.pixelSize: 15; font.weight: Font.Bold }
+                       font.family: Theme.family; font.pixelSize: Theme.px(15); font.weight: Theme.wt(Font.Bold) }
             }
             Column {
                 id: rowCol
@@ -155,21 +157,21 @@ PanelFrame {
                     spacing: 10
                     // a labelled snapshot (the no-cheats snapshot, kept for good): its name first, the time after it
                     Text { text: modelData.label ? qsTr("%1 · %2").arg(modelData.label).arg(panel.when(modelData.saved || modelData.taken)) : panel.when(modelData.saved || modelData.taken); color: Theme.c("#ececee")
-                           font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                           font.family: Theme.family; font.pixelSize: Theme.px(16); font.weight: Theme.wt(Font.DemiBold) }
                     Rectangle {
                         visible: !!modelData.current
                         anchors.verticalCenter: parent.verticalCenter
                         width: curText.implicitWidth + 14; height: 20; radius: 10
                         color: Theme.c("#16301f")
                         Text { id: curText; anchors.centerIn: parent; text: qsTr("Same as now"); color: Theme.c("#3ccf7a")
-                               font.family: "Noto Sans"; font.pixelSize: 12; font.weight: Font.Bold }
+                               font.family: Theme.family; font.pixelSize: Theme.px(12); font.weight: Theme.wt(Font.Bold) }
                     }
                 }
                 Text {
                     width: parent.width; wrapMode: Text.WordWrap
                     text: asking ? qsTr("Put this save back? Your current save is kept in this list.")
                                  : (modelData.files === 1 ? qsTr("Kept %1 · 1 file, %2 KB").arg(panel.when(modelData.taken)) : qsTr("Kept %1 · %2 files, %3 KB").arg(panel.when(modelData.taken)).arg(modelData.files)).arg(Math.max(1, Math.round(modelData.bytes / 1024)))
-                    color: asking ? Theme.c("#ff8a92") : Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 13
+                    color: asking ? Theme.c("#ff8a92") : Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(13)
                 }
             }
             Row {

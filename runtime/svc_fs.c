@@ -5,6 +5,8 @@
    to normal folders */
 #include "rt.h"
 #include <ctype.h>
+#define STX_LOG LOG
+#include "save_tx.h"   /* SWR_SAVE_TX=1: a save survives a crash in the middle of it */
 
 #define FS_NOTFOUND RC(2, 1)
 #define FS_EXISTS RC(2, 2)
@@ -518,12 +520,14 @@ static int romstorage(SvcObj* o, IpcCtx* c) {
 /* ============================================================ PC folders as IFileSystem */
 typedef struct {
   char root[1024];
+  int tx;   /* save_tx.h: which protected save this is, 0 = none */
 } FsData;
 
 typedef struct {
   FILE* f;
   char path[1100];
   u32 mode;
+  StxFile tx;
 } FileData;
 
 typedef struct {
@@ -614,7 +618,7 @@ static void copy_tree(const char* src, const char* dst) {
   plat_dir_close(&d);
 }
 
-static int file_disp(SvcObj* o, IpcCtx* c) {
+static int file_disp_in(SvcObj* o, IpcCtx* c) {
   FileData* f = o->data;
   switch(c->cmd) {
     case 0: {
@@ -678,8 +682,18 @@ static int file_disp(SvcObj* o, IpcCtx* c) {
   return stub_ok(o, c);
 }
 
+static int file_disp(SvcObj* o, IpcCtx* c) {
+  FileData* f = o->data;
+  int k = c->cmd == 1 || c->cmd == 3 ? f->tx.kind : 0; /* Write, SetSize */
+  stx_begin(k);
+  int r = file_disp_in(o, c);
+  stx_end(k);
+  return r;
+}
+
 static void file_destroy(SvcObj* o) {
   FileData* f = o->data;
+  stx_close(&f->tx);
   if(f->f) fclose(f->f);
 }
 
@@ -738,7 +752,7 @@ static void fs_miss(const char* what, const char* p) {
   }
 }
 
-static int fs_disp(SvcObj* o, IpcCtx* c) {
+static int fs_disp_in(SvcObj* o, IpcCtx* c) {
   FsData* fs = o->data;
   char p[0x301], hp[1100], p2[0x301], hp2[1100];
   if(c->cmd <= 15 && c->cmd != 10) {
@@ -823,6 +837,7 @@ static int fs_disp(SvcObj* o, IpcCtx* c) {
       FileData* fd = f->data;
       fd->f = t;
       fd->mode = mode;
+      stx_open(&fd->tx, &fd->f, (mode & 6) ? fs->tx : 0);
       strcpy(fd->path, hp);
       f->destroy = file_destroy;
       out_obj(c, f);
@@ -859,6 +874,18 @@ static int fs_disp(SvcObj* o, IpcCtx* c) {
   }
   return stub_ok(o, c);
 }
+
+static int fs_disp(SvcObj* o, IpcCtx* c) {
+  FsData* fs = o->data;
+  if(c->cmd == 10) stx_commit(fs->tx);
+  int k = c->cmd <= 6 || c->cmd == 13 ? fs->tx : 0; /* create, delete, rename, clean */
+  stx_begin(k);
+  int r = fs_disp_in(o, c);
+  stx_end(k);
+  return r;
+}
+
+void save_recover(void) { stx_recover(g_gp.save); } /* main.c, before anything reads the save */
 
 SvcObj* hostfs_new(const char* root) {
   SvcObj* o = svcobj_new("IFileSystem", fs_disp, sizeof(FsData));
@@ -1137,7 +1164,7 @@ static SvcObj* sysdata_open(u64 id) {
   static char names[64][24];
   SynFile f[64];
   int n = 0, k = 0;
-  if(id == 0x0100000000000802ull || id == 0x0400000000000849ull) {
+  if(id == 0x0100000000000802ull || id == 0x0400000000000802ull || id == 0x0400000000000849ull) { /* the Switch 2's MiiModel too (nxnative) */
     /* the Switch 2's MiiResource (0849) has the same layout plus its own texture sets (nxnative: Nintendo Switch
        Sports Resort's accessors); a game reads only the files it names */
     mii_model_init();
@@ -1267,7 +1294,9 @@ static int fsp_disp(SvcObj* o, IpcCtx* c) {
           copy_tree(old, p);
         }
       }
-      out_obj(c, hostfs_new(p));
+      SvcObj* so = hostfs_new(p);
+      ((FsData*)so->data)->tx = stx_kind(kind);
+      out_obj(c, so);
       return 0;
     }
     case 22:

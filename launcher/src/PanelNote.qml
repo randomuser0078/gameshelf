@@ -6,7 +6,7 @@ Rectangle {
     id: n
     property string text
     property bool failed: false
-    readonly property color tone: failed ? Theme.c("#ff4d58") : Theme.c("#3ccf7a")
+    readonly property color tone: failed ? Theme.warn("#ff4d58") : Theme.c("#3ccf7a")
     visible: text !== ""
     width: parent ? parent.width : 0
     height: noteText.implicitHeight + 22
@@ -19,6 +19,6 @@ Rectangle {
         x: 36; y: 11; width: parent.width - 52
         wrapMode: Text.WordWrap
         text: n.text
-        color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 14
+        color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(14)
     }
 }

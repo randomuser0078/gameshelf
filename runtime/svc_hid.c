@@ -45,6 +45,8 @@ static u32 style_shown(u32 st) {
    One state is made at each input poll (jcms_tick), 16 are kept.
    SWR_JCMS_STICK=<counts a second> (default 9000), SWR_JCMS_TEST=dx,dy[,seconds] (counts added at every poll, from that long after the start: for tests) */
 volatile int g_jcms_mouse_dx, g_jcms_mouse_dy, g_jcms_mouse_on; /* from the backend: the captured mouse's counts since the last poll */
+/* player 1 holds a real Joy-Con 2 (joy2_seat.h): its own mouse sensor's counts come in g_jcms_mouse_dx / dy, and lifted is what the sensor says */
+volatile int g_jcms_real_on, g_jcms_real_up;
 static volatile char g_single[SWR_PLAYERS];
 static struct {
   i64 samp;
@@ -69,7 +71,7 @@ static void jcms_tick(void) {
   last = now;
   if(dt > 0.05) dt = 0.05;
   int mx = __atomic_exchange_n(&g_jcms_mouse_dx, 0, __ATOMIC_RELAXED), my = __atomic_exchange_n(&g_jcms_mouse_dy, 0, __ATOMIC_RELAXED);
-  if(g_jcms_mouse_on) {
+  if(g_jcms_mouse_on || g_jcms_real_on) {
     fx += mx;
     fy += my;
   } else { /* the stick: up = away from the player, as a mouse pushed forward (its y grows towards the player) */
@@ -92,7 +94,7 @@ static void jcms_tick(void) {
   g_jring[(n - 1) % 16].samp = n;
   g_jring[(n - 1) % 16].dx = dx;
   g_jring[(n - 1) % 16].dy = dy;
-  g_jring[(n - 1) % 16].up = (g_pad.buttons >> 7 & 1) != 0;
+  g_jring[(n - 1) % 16].up = g_jcms_real_on ? g_jcms_real_up != 0 : (g_pad.buttons >> 7 & 1) != 0;
   __atomic_store_n(&g_jcms_lock, 0, __ATOMIC_RELEASE);
 }
 /* up to max states of that sensor at out, newest first. Returns how many, or -1 when the npad is not shown as Joy-Con 2 (the SDK's
@@ -103,6 +105,18 @@ int hid_jcms_state(u32 handle, u8* out, int max) {
   u32 shown = 0;
   memcpy(&shown, kshmem_ptr(g_hid_shm) + HO_HidSharedMemory_npad + id * HS_HidNpadSharedMemoryEntry + HO_HidNpadInternalState_style_set, 4);
   if(!(shown & (1u << 12 | 1u << (13 + side)))) return -1;
+  if(id == 0 && !g_jcms_real_on) { /* the sport reads the mouse every frame and the player holds no Joy-Con 2: once it has done so for a second, how it is played here */
+    static u64 since, last;
+    static int told;
+    u64 now = plat_ns();
+    if(now - last > 500000000ull) since = now;
+    last = now;
+    if(!told && now - since > 1000000000ull) {
+      told = 1;
+      void ovl_tip_skate(void);
+      ovl_tip_skate();
+    }
+  }
   int moves = id == 0 && side == (g_single[0] == 'L' ? 0u : 1u), k = 0;
   while(__atomic_exchange_n(&g_jcms_lock, 1, __ATOMIC_ACQUIRE)) {}
   for(; k < max && k < 16 && g_jcms_n - k > 0; k++) {
@@ -622,6 +636,15 @@ static void single_restyle(u8* b) {
   }
 }
 /* the players the game can see now: No1 and each of No2..No4 shown (the controller applet's answer, kernel.c) */
+/* the controller applet: the mode asked for (at least mn players) takes Joy-Cons in pairs only and they are held one each (pair_ask.h) */
+#include "pair_ask.h"
+int hid_pair_needed(int mn) {
+  extern void backend_seat_kinds(char out[SWR_PLAYERS]);
+  char plays[SWR_PLAYERS], kind[SWR_PLAYERS];
+  backend_seat_kinds(kind);
+  for(int p = 0; p < SWR_PLAYERS; p++) plays[p] = p == 0 || g_px_shown[p];
+  return pair_ask(style_sup(), mn, plays, kind, SWR_PLAYERS);
+}
 int swr_players_shown(void) {
   int n = 1;
   for(int p = 1; p < SWR_PLAYERS; p++) n += g_px_shown[p] != 0;
@@ -906,10 +929,28 @@ static int vib_player(u32 h) {
   return (int)id;
 }
 static float g_vibx[SWR_PLAYERS][2][2]; /* [player][side][low, high] */
+/* HD rumble (2026-12-30): the game's own values, each side's two strengths and their frequencies, to a backend whose controller can play
+   them (joy2_seat.h: the Switch 2 Joy-Cons); every other controller gets the two motor strengths below, as before */
+__attribute__((weak)) void backend_haptic_set(int player, const float v[2][4]) { (void)player, (void)v; }
+static float g_vibhd[SWR_PLAYERS][2][4];
+static void vib_hd_store(int pl, int side, const float v[4]) {
+  float* o = g_vibhd[pl][side];
+  for(int j = 0; j < 4; j += 2) {
+    o[j] = isfinite(v[j]) ? (v[j] < 0 ? 0 : v[j] > 1 ? 1 : v[j]) : 0;
+    o[j + 1] = isfinite(v[j + 1]) ? v[j + 1] : j ? 320.f : 160.f;
+  }
+}
+/* after a call's values are in: both sides at once, so the two halves of one moment stay together */
+static void vib_hd_commit(unsigned players) {
+  if(!g_vib_permission) return;
+  for(int p = 0; p < SWR_PLAYERS; p++)
+    if(players >> p & 1) backend_haptic_set(p, g_vibhd[p]);
+}
 static void vibx_store(int pl, u32 h, const u8* p) {
   float v[4];
   memcpy(v, p, 16);
   int side = (h >> 16) & 1;
+  vib_hd_store(pl, side, v);
   g_vibx[pl][side][0] = isfinite(v[0]) ? (v[0] < 0 ? 0 : v[0] > 1 ? 1 : v[0]) : 0;
   g_vibx[pl][side][1] = isfinite(v[2]) ? (v[2] < 0 ? 0 : v[2] > 1 ? 1 : v[2]) : 0;
   if(!g_vib_permission) return;
@@ -932,6 +973,7 @@ static void vib_store(int side, const u8* p) {
   g_vib[side].lowf = v[1];
   g_vib[side].high = v[2];
   g_vib[side].highf = v[3];
+  if(g_vib[side].active) vib_hd_store(0, side, v);
 }
 
 static void vib_aggregate(void) {
@@ -948,6 +990,7 @@ static void vib_aggregate(void) {
 
 static void vib_stop(void) {
   for(int s = 0; s < 2; s++) g_vib[s].low = g_vib[s].high = 0;
+  memset(g_vibhd, 0, sizeof g_vibhd);
   extern void backend_vibration_stop(void);
   backend_vibration_stop();
 }
@@ -959,15 +1002,17 @@ static int vib_values(IpcCtx* c) {
   u32 n = (u32)(hs / 4);
   if(n > (vs / 16)) n = (u32)(vs / 16);
   if(n > 256) n = 256;
+  unsigned hd = 0;
   for(u32 k = 0; k < n; k++) {
     const u8* hp = (const u8*)GP(ha + (u64)k * 4);
     const u8* vp = (const u8*)GP(va + (u64)k * 16);
     u32 h;
     memcpy(&h, hp, 4);
     int side = vib_side(h), pl = side < 0 ? vib_player(h) : 0;
-    if(side >= 0 && g_vib_permission) vib_store(side, vp);
-    if(pl) vibx_store(pl, h, vp);
+    if(side >= 0 && g_vib_permission) vib_store(side, vp), hd |= 1;
+    if(pl) vibx_store(pl, h, vp), hd |= 1u << pl;
   }
+  vib_hd_commit(hd);
   vib_aggregate();
   return (int)n;
 }
@@ -1221,8 +1266,11 @@ static int hid_dispatch(SvcObj* o, IpcCtx* c) {
       if(side >= 0 && g_vib_permission && c->raw_size >= 20) {
         vib_store(side, c->raw + 4);
         vib_aggregate();
-      } else if(side < 0 && vib_player(h) && c->raw_size >= 20)
+        vib_hd_commit(1);
+      } else if(side < 0 && vib_player(h) && c->raw_size >= 20) {
         vibx_store(vib_player(h), h, c->raw + 4);
+        vib_hd_commit(1u << vib_player(h));
+      }
       static int said;
       if(said++ < 8)
         LOG("hid: vibration single handle=%08x side=%d raw=%u active=%d permitted=%d\n", h, side, c->raw_size,
@@ -1276,6 +1324,7 @@ static int hid_dispatch(SvcObj* o, IpcCtx* c) {
         if(side >= 0 && g_vib_permission) {
           vib_store(side, c->raw + 8);
           vib_aggregate();
+          vib_hd_commit(1);
         }
         static int said;
         if(said++ < 8) LOG("hid: vibration in-mode handle=%08x side=%d raw=%u\n", h, side, c->raw_size);

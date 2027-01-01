@@ -16,11 +16,14 @@ PanelFrame {
     readonly property bool forGame: gameIndex >= 0 && gameIndex < backend.games.length
     readonly property string gameTitle: forGame ? backend.games[gameIndex].title : ""
     title: forGame ? qsTr("Controls for %1").arg(gameTitle) : qsTr("Controls")
+    menuHead: forGame ? shortTitle(gameTitle) : title
     subtitle: forGame
         ? (saved.own ? qsTr("This game has its own controls; other games keep the shelf's.")
                      : qsTr("This game uses the shelf's controls now. Change any and press Apply to give it its own."))
+        : Theme.skin !== "" ? qsTr("For every game that doesn't have its own (set those among the game's own options).")
         : qsTr("For every game that doesn't have its own (set those from the game's case).")
     maxWidth: 1180
+    tabIcons: ["key", "pad"]
     // 2026-12-28: the same page as the pause menu inside a game (runtime overlay.c draw_controls): one list in the order of the
     // controller's parts with a heading over each, the controller drawn beside it with the chosen action lit, and one bar
     // under both: Back at the left; Reset, Cancel and Apply at the right. Key bindings or Button bindings, picked by the tabs
@@ -38,7 +41,7 @@ PanelFrame {
     readonly property var saved: forGame ? (backend.gameOwnControls, backend.controlMap, backend.gameControlMap(gameIndex)) : backend.controlMap
     readonly property var cm: backend.controlTable(padMap, keyMap)
     readonly property bool pending: JSON.stringify([cm.pad, cm.keys]) !== JSON.stringify([saved.pad, saved.keys])
-    readonly property bool wide: bodyWidth >= 860
+    readonly property bool wide: bodyWidth >= (full ? 740 : 860)
     readonly property real listW: wide ? Math.round(bodyWidth * 0.56) : bodyWidth
     property string waitingFor: ""    // the action being bound
     property string waitingKind: ""   // "pad" or "key"
@@ -234,7 +237,7 @@ PanelFrame {
                             id: head
                             x: 18; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
                             text: group.modelData.name
-                            color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 12; font.weight: Font.Bold; font.letterSpacing: 1.2
+                            color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(12); font.weight: Theme.wt(Font.Bold); font.letterSpacing: 1.2
                         }
                         Rectangle { anchors.left: head.right; anchors.leftMargin: 12; anchors.right: parent.right; anchors.rightMargin: 6
                                     anchors.verticalCenter: head.verticalCenter; height: 1; color: Theme.c("#232326") }
@@ -279,7 +282,7 @@ PanelFrame {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(implicitWidth, side.width - 40); elide: Text.ElideRight
                     text: controls.pads.length ? controls.pads.join(", ") : qsTr("No controller connected")
-                    color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 13
+                    color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(13)
                 }
             }
 
@@ -300,7 +303,7 @@ PanelFrame {
                 Text {
                     width: parent.width; horizontalAlignment: Text.AlignHCenter
                     text: panel.fullNames[panel.cur] || ""
-                    color: Theme.c("#f4f4f5"); font.family: "Noto Sans"; font.pixelSize: 20; font.weight: Font.Bold
+                    color: Theme.c("#f4f4f5"); font.family: Theme.family; font.pixelSize: Theme.px(20); font.weight: Theme.wt(Font.Bold)
                 }
                 Text {
                     width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
@@ -310,18 +313,20 @@ PanelFrame {
                         : panel.padTab ? qsTr("Choose it, then press the button that should do this.\nThe picture shows the button that does it now.")
                                        : qsTr("Choose it to add a key: an action can have up to %1.\nChoosing a key it already has takes that key off.").arg(backend.keyMaxPerAction())
                     color: waiting ? Theme.c("#ffb3b8") : panel.note !== "" && panel.noteBad ? Theme.c("#ff8a8f") : panel.note !== "" ? Theme.c("#c8c8cc") : Theme.c("#8a8a92")
-                    font.family: "Noto Sans"; font.pixelSize: 14; lineHeight: 1.25
+                    font.family: Theme.family; font.pixelSize: Theme.px(14); lineHeight: 1.25
                 }
             }
 
             // what belongs to this page but is not a binding: the controller's tuning; a game's way back to the shelf's set
-            Row {
+            Grid {
                 id: extra
+                columns: (tuneButton.visible ? tuneButton.width : 0) + (shelfButton.visible ? shelfButton.width : 0) + 10 > parent.width ? 1 : 2
+                horizontalItemAlignment: Grid.AlignHCenter
                 visible: panel.padTab || (panel.forGame && panel.saved.own === true)
                 anchors.bottom: parent.bottom; anchors.bottomMargin: 6; anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 10
-                PanelButton { visible: panel.padTab; label: panel.forGame ? qsTr("Controller tuning for this game…") : qsTr("Controller tuning…"); onClicked: panel.openTuning() }
-                PanelButton { visible: panel.forGame && panel.saved.own === true; label: qsTr("Use the shelf's controls"); onClicked: panel.useShelf() }
+                PanelButton { id: tuneButton; visible: panel.padTab; label: panel.forGame ? qsTr("Controller tuning for this game…") : qsTr("Controller tuning…"); onClicked: panel.openTuning() }
+                PanelButton { id: shelfButton; visible: panel.forGame && panel.saved.own === true; label: qsTr("Use the shelf's controls"); onClicked: panel.useShelf() }
             }
         }
     }
@@ -356,7 +361,7 @@ PanelFrame {
                             : panel.forGame ? (panel.saved.own ? qsTr("Its own controls are saved.") : qsTr("Uses the shelf's controls."))
                             : qsTr("All changes applied.")
                         color: panel.askClose ? Theme.c("#ececee") : panel.pending ? Theme.c("#f0b429") : Theme.c("#8a8a92")
-                        font.family: "Noto Sans"; font.pixelSize: 14
+                        font.family: Theme.family; font.pixelSize: Theme.px(14)
                         font.weight: panel.askClose ? Font.DemiBold : Font.Normal
                     }
                 }
@@ -399,7 +404,7 @@ PanelFrame {
             width: parent.width * 0.40 - 26
             elide: Text.ElideRight
             text: row.label
-            color: row.chosen ? Theme.c("#ffffff") : Theme.c("#d4d4d8"); font.family: "Noto Sans"; font.pixelSize: 17; font.weight: Font.Medium
+            color: row.chosen ? Theme.c("#ffffff") : Theme.c("#d4d4d8"); font.family: Theme.family; font.pixelSize: Theme.px(17); font.weight: Theme.wt(Font.Medium)
         }
 
         Row {
@@ -412,7 +417,7 @@ PanelFrame {
                 height: 30; radius: 7; width: askText.implicitWidth + 24
                 color: Theme.c("#3a1216"); border.color: Theme.c("#dc1f26"); border.width: 1.5
                 Text { id: askText; anchors.centerIn: parent; text: row.prompt
-                       color: Theme.c("#ffb3b8"); font.family: "Noto Sans"; font.pixelSize: 14; font.weight: Font.DemiBold }
+                       color: Theme.c("#ffb3b8"); font.family: Theme.family; font.pixelSize: Theme.px(14); font.weight: Theme.wt(Font.DemiBold) }
                 SequentialAnimation on opacity {
                     running: row.waiting; loops: Animation.Infinite
                     NumberAnimation { to: 0.6; duration: 520; easing.type: Easing.InOutSine }
@@ -423,7 +428,7 @@ PanelFrame {
                 visible: !row.waiting && row.chips.length === 0
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.empty
-                color: Theme.c("#ff8a8f"); font.family: "Noto Sans"; font.pixelSize: 14; font.italic: true
+                color: Theme.c("#ff8a8f"); font.family: Theme.family; font.pixelSize: Theme.px(14); font.italic: true
             }
             Repeater {
                 model: row.waiting ? [] : row.chips
@@ -435,7 +440,7 @@ PanelFrame {
                     color: Theme.c("#1b1b1e")
                     border.color: row.chosen ? Theme.c("#5a5a62") : Theme.c("#3a3a40"); border.width: 1
                     Text { id: chipText; anchors.centerIn: parent
-                           text: modelData; color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 14; font.weight: Font.DemiBold }
+                           text: modelData; color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(14); font.weight: Theme.wt(Font.DemiBold) }
                 }
             }
         }

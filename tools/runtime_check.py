@@ -15,10 +15,16 @@ present interval, GPU time (these three: the median over a window that ends befo
 time themselves; from 40% of the run or the recipe's "measure_from" s), whether the log has the recipe's "expect" lines, [RED] kinds, audio silences (SWR_AUDIO_ZERO_LOG), memory (peak, and the median of the 2 s samples from where measuring starts: c4), and whether
 the picture is black.
 Against the baseline (s2r-builds/checks/baseline/<Name>.json):
-  fail  a hard problem, a black picture, or fewer than 70% of the baseline's frames
-  warn  10% fewer FPS, 15% more GPU time, an "expect" line missing (the run did not reach what it is there to test), new [RED] kinds, 3 more silences, 20% more memory (late-run
+  fail  a hard problem, a black picture, fewer than 70% of the baseline's frames, a standstill (the longest time between two shown
+        frames 15 s over the baseline's; 25 s where no figure of the baseline's is known), or recorded input that ended 25% later
+        than the baseline's (it was held up: the run did not play what it is there to test)
+  warn  a shorter standstill (3 s over the baseline's and twice as long; 10 s without a figure), recorded input that ended 5% off
+        the baseline's or never ended, 10% fewer FPS, 15% more GPU time, an "expect" line missing (the run did not reach what it is there to test), new [RED] kinds, 3 more silences, 20% more memory (late-run
         median against the baseline's median; a baseline recorded before 2026-12-09 has none: peak against peak)
   pass  none of these
+The standstill and replay figures (2026-12-30, after a 67 s freeze that only one game's frame count gave away): the baseline's own;
+for a baseline recorded before, read from the log of the run that made it; where that log is gone, from checks/stall-ref.json, written
+by --stall-ref from the folders of a check that passed.
 Results: s2r-builds/checks/runtime-<md5>-<time>/summary.md (+ each game's log and screenshots), and the verdict in
 bin/runtime-checks.json, which tools/prelaunch.py reads: a runtime goes into the games only once it passed or warned.
 The shader translator is checked WITH the runtime (2026-12-01): the repository's tools/nxshader is installed sealed as
@@ -46,6 +52,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, 'tools'))
 import swrpaths   # ~/.config/switchrecomp/paths.env; missing keys = the paths used before
 import gamepaths    # b45: a game's files in either folder layout
+import pc_state     # the graphics chip's clock and power and the kernel's memory stalls beside each run (2026-12-30)
 import translator   # the checked pair: the repository's translator, installed sealed by hash (tools/translator.py)
 BUILDS = swrpaths.GAMES
 RUN_GAME = os.path.join(BUILDS, 'run-game')
@@ -288,6 +295,12 @@ def run_game(exe, recipe, outdir, gpu, extra_env=None):
     if recipe.get('replay'): env['SWR_INPUT_REPLAY'] = os.path.join(RECIPE_DIR, name, recipe['replay'])
     out = open(os.path.join(outdir, name + '.out'), 'w')
     t0 = time.time()
+    state = pc_state.Sampler('nvidia' if gpu in ('nvidia', 'docked') else 'amd', os.path.join(outdir, name + '.pcstate.tsv')).__enter__()   # clocks, power, memory stalls
+    try: return _run_game(exe, recipe, outdir, gpu, env, name, secs, out, t0)
+    finally: state.__exit__()
+
+
+def _run_game(exe, recipe, outdir, gpu, env, name, secs, out, t0):
     p = subprocess.Popen([RUN_GAME, exe, gpu, str(secs)], stdout=out, stderr=subprocess.STDOUT, env=env, cwd=gamepaths.of(exe).run_dir)
     shots = {secs - 40: os.path.join(outdir, name + '-1.png'), secs - 20: os.path.join(outdir, name + '-2.png'), secs - 30: 'report'}
     while p.poll() is None:
@@ -327,6 +340,103 @@ def mem_median(samples, start_s):
     late = [v for t, v in samples if t >= start_s]
     if not late: late = [v for t, v in samples[-10:]]
     return int(statistics.median(late)) if late else None
+
+
+STALL_FAIL_MS, STALL_WARN_MS = 15000, 3000               # the longest frame over the baseline's: fails / warns (a warn also needs twice as long)
+STALL_FAIL_ALONE_MS, STALL_WARN_ALONE_MS = 25000, 10000   # with no figure to compare with (Sports Resort's menu load alone is 8 s)
+STALL_REF = os.path.join(BUILDS, 'checks', 'stall-ref.json')
+
+
+def stall_numbers(lines):
+    """(the longest time between two shown frames in ms, the guest frame the replayed input ended at) from a game's log; None where
+    the log does not say"""
+    longest, last_pace, last_ts, gaps, end = None, None, None, [], None
+    for l in lines:
+        ts = re.match(r'\[\s*([\d.]+)\]', l)
+        if ts: last_ts = float(ts.group(1))
+        x = re.search(r'frame pacing up to frame \d+:.*? max ([\d.]+) ms', l)
+        if x:
+            longest = max(longest or 0, float(x.group(1)))
+            if ts and last_pace is not None: gaps.append(last_ts - last_pace)
+            if ts: last_pace = last_ts
+            continue
+        x = re.search(r'input: replay finished at guest frame (\d+)', l)
+        if x: end = int(x.group(1))
+    # a standstill still on when the run ended: no pacing line tells it, the time since the last one does
+    if gaps and last_ts is not None:
+        tail = (last_ts - last_pace) - 2 * statistics.median(gaps)
+        if tail > 0: longest = max(longest or 0, tail * 1000)
+    return (round(longest) if longest is not None else None), end
+
+
+def base_stall(b, name, gpu):
+    """the baseline with its standstill and replay figures: its own, else from the log of the run that made it, else from STALL_REF"""
+    if not b or 'longest_frame_ms' in b: return b
+    lf = end = None
+    try:
+        with open(os.path.join(BUILDS, 'checks', 'runtime-%s-%s' % (str(b.get('runtime'))[:8], b.get('date')), name + '.log'), encoding='utf-8', errors='replace') as f:
+            lf, end = stall_numbers(f.read().splitlines())
+    except OSError: pass
+    if lf is None:
+        try:
+            with open(STALL_REF, encoding='utf-8') as f: r = json.load(f).get('amd' if gpu in ('amd', 'handheld') else 'nvidia', {}).get(name, {})
+            lf, end = r.get('longest_frame_ms'), r.get('replay_end')
+        except (OSError, ValueError): pass
+    return dict(b, longest_frame_ms=lf, replay_end=end)
+
+
+def stall_reasons(m, b, replay=True):
+    """-> (fail, warn): the picture stood still, or (replay) the recorded input came late"""
+    fail, warn, b = [], [], b or {}
+    lf, bl = m.get('longest_frame_ms'), b.get('longest_frame_ms')
+    if lf is not None and bl is not None:
+        if lf > bl + STALL_FAIL_MS: fail.append('the picture stood still for %.1f s (the baseline\'s longest: %.1f s)' % (lf / 1000, bl / 1000))
+        elif lf > bl + STALL_WARN_MS and lf > 2 * bl: warn.append('the picture stood still for %.1f s (the baseline\'s longest: %.1f s)' % (lf / 1000, bl / 1000))
+    elif lf is not None:
+        if lf > STALL_FAIL_ALONE_MS: fail.append('the picture stood still for %.1f s' % (lf / 1000))
+        elif lf > STALL_WARN_ALONE_MS: warn.append('the picture stood still for %.1f s (no figure of the baseline\'s to compare with)' % (lf / 1000))
+    end, be = m.get('replay_end'), b.get('replay_end')
+    if replay and m.get('replay') and be:
+        if end is None: warn.append('the recorded input never came to its end (the baseline\'s ended at game frame %d)' % be)
+        elif end > 1.25 * be: fail.append('the recorded input ended at game frame %d, the baseline\'s at %d: it was held up, the run did not play what it is there to test' % (end, be))
+        elif abs(end - be) > 0.05 * be: warn.append('the recorded input ended at game frame %d, the baseline\'s at %d' % (end, be))
+    return fail, warn
+
+
+def stall_ref(folders):
+    """--stall-ref: the figures of finished check folders (a check that passed) into STALL_REF, by chip and game"""
+    try:
+        with open(STALL_REF, encoding='utf-8') as f: ref = json.load(f)
+    except (OSError, ValueError): ref = {}
+    for d in folders:
+        for log in sorted(os.listdir(d)):
+            if not log.endswith('.log'): continue
+            with open(os.path.join(d, log), encoding='utf-8', errors='replace') as f: lines = f.read().splitlines()
+            chip = next(('nvidia' if 'device: NVIDIA' in l else 'amd' for l in lines[:400] if '[vk] device: ' in l), None)
+            lf, end = stall_numbers(lines)
+            if not chip or lf is None: say('%s: no chip or no frames in the log, left out' % os.path.join(d, log)); continue
+            ref.setdefault(chip, {})[log[:-4]] = {'longest_frame_ms': lf, 'replay_end': end, 'from': os.path.basename(os.path.normpath(d))}
+            say('%s %s: longest frame %.1f s, replay ended at %s' % (chip, log[:-4], lf / 1000, end))
+    with open(STALL_REF + '.tmp', 'w', encoding='utf-8') as f: json.dump(ref, f, indent=1, sort_keys=True)
+    os.replace(STALL_REF + '.tmp', STALL_REF)
+
+
+PREWARM_SLOW_MS = 20   # a pipeline out of a working driver cache takes about 0.02 to 1 ms, one compiled anew tens
+
+
+def prewarm_ms(lines):
+    """ms of creation per pipeline made ahead at the start; None when the log has no such line or made only a few"""
+    for l in lines:
+        x = re.search(r'pipeline prewarm done: (\d+) of \d+ listed made ahead \(([\d.]+) s of creation', l)
+        if x and int(x.group(1)) >= 200: return round(1000 * float(x.group(2)) / int(x.group(1)), 2)
+    return None
+
+
+def clock_note(m, b):
+    """why a GPU time may differ: the chip's clock in this run and in the baseline's (baselines from before 2026-12-30 have none)"""
+    a, c = m.get('pc', {}), b.get('pc', {})
+    if not a.get('gpu_mhz'): return ''
+    return ' (chip: %s%s)' % (pc_state.words(a), '; baseline: %s' % pc_state.words(c) if c.get('gpu_mhz') else '')
 
 
 def metrics(outdir, name, rc, secs_ran, exe, recipe=None):
@@ -372,6 +482,11 @@ def metrics(outdir, name, rc, secs_ran, exe, recipe=None):
     def med(v, n):   # the median in the window; a run that ended before it: its last n samples
         w = [x for t, x in v if t is not None and win[0] <= t <= win[1]]
         return statistics.median(w) if w else statistics.median([x for t, x in v[-n:]]) if v else None
+    state = pc_state.summary(os.path.join(outdir, name + '.pcstate.tsv'), *win)
+    if state: m['pc'] = state
+    warm = prewarm_ms(lines)
+    if warm: m['prewarm_ms_each'] = warm
+    m['longest_frame_ms'], m['replay_end'] = stall_numbers(lines); m['replay'] = bool(recipe.get('replay'))
     m.update(frames=frames, fps=med(fps, 6), p99_ms=med(p99, 6), gpu_ms=med(gpu, 4), zero_runs=zero, missing=[e for e, ok in expect.items() if not ok])
     rdir = gamepaths.of(exe).reports
     reports = [d for d in (os.listdir(rdir) if os.path.isdir(rdir) else [])]
@@ -394,6 +509,7 @@ def compare_smoke(m, b):
     fail, warn = list(m['hard']), []
     if m['brightness'] is not None and m['brightness'] < 6: fail.append('the picture is black (brightness %.1f)' % m['brightness'])
     if m['brightness'] is None: warn.append('no screenshot')
+    sf, sw = stall_reasons(m, b, replay=False); fail += sf; warn += sw
     if not b: return ('fail' if fail else 'pass'), fail + warn + ['no baseline to compare with']
     b_secs = b.get('ran_s') or DEFAULT_S
     floor = int(0.5 * b.get('frames', 0) * SMOKE_S / max(b_secs, 1))
@@ -416,14 +532,16 @@ def compare(m, b):
     if m['brightness'] is not None and m['brightness'] < 6: fail.append('the picture is black (brightness %.1f)' % m['brightness'])
     if m['brightness'] is None: warn.append('no screenshot')
     for e in m.get('missing', []): warn.append('never reached "%s" (what this recipe is there to test)' % e)
+    sf, sw = stall_reasons(m, b); fail += sf; warn += sw
     if not b: return ('fail' if fail else 'pass'), fail + warn + ['no baseline to compare with']
     if b.get('display', 'visible') != m.get('display', 'visible'):
         warn.append('the baseline ran on another display (%s, now %s): FPS / GPU numbers are not comparable, record a new baseline' % (b.get('display', 'visible, size unknown'), m.get('display', 'visible')))
     if b.get('frames') and m['frames'] < 0.7 * b['frames']: fail.append('%d frames, the baseline reached %d' % (m['frames'], b['frames']))
     if b.get('fps') and m['fps'] is not None and m['fps'] < 0.9 * b['fps']: warn.append('%.1f FPS, baseline %.1f' % (m['fps'], b['fps']))
-    if b.get('gpu_ms') and m['gpu_ms'] is not None and m['gpu_ms'] > 1.15 * b['gpu_ms']: warn.append('GPU %.2f ms a frame, baseline %.2f' % (m['gpu_ms'], b['gpu_ms']))
+    if b.get('gpu_ms') and m['gpu_ms'] is not None and m['gpu_ms'] > 1.15 * b['gpu_ms']: warn.append('GPU %.2f ms a frame, baseline %.2f%s' % (m['gpu_ms'], b['gpu_ms'], clock_note(m, b)))
     new = sorted(set(m['red']) - set(b.get('red', {})))
     if new: warn.append('new [RED] kinds: ' + ' | '.join(new[:4]))
+    if m.get('prewarm_ms_each', 0) > PREWARM_SLOW_MS: warn.append('the start compiled its pipelines anew (%.0f ms each): the driver\'s cache was not used, as after a driver update; run it again before judging speed' % m['prewarm_ms_each'])
     if m['zero_runs'] > b.get('zero_runs', 0) + 3: warn.append('%d audio silences, baseline %d' % (m['zero_runs'], b.get('zero_runs', 0)))
     if b.get('pss_med_mb') and m.get('pss_med_mb'):   # c4: late-run medians on both sides (baselines recorded from 2026-12-09 on)
         if m['pss_med_mb'] > 1.2 * b['pss_med_mb']: warn.append('memory %d MB late in the run (median), baseline %d' % (m['pss_med_mb'], b['pss_med_mb']))
@@ -470,6 +588,7 @@ def check(runtime, baseline, games, gpu, hidden=None, proof=None, full=(), code=
         try:
             with open(os.path.join(base_dir, as_(name) + '.json'), encoding='utf-8') as f: base = json.load(f)
         except (OSError, ValueError): pass
+        base = base_stall(base, as_(name), gpu)
         verdict, reasons = (compare_smoke if recipe.get('smoke') else compare)(m, None if baseline else base)
         if recipe.get('smoke'): reasons = reasons + ['smoke run: the change does not reach this game (%s)' % unreached[name]]
         results[name] = {'verdict': verdict, 'reasons': reasons, 'metrics': m, 'kind': 'smoke' if recipe.get('smoke') else 'full'}
@@ -528,13 +647,13 @@ def check(runtime, baseline, games, gpu, hidden=None, proof=None, full=(), code=
         if trial is not None: f.write('Programs given with --exe (%s): a trial, recorded nowhere but here.\n\n' % ', '.join('%s as %s' % kv if kv[0] != kv[1] else kv[0] for kv in sorted(trial.items())))
         if code: f.write('Game code from %s (test libraries, --code): recorded in bin/code-checks.json only.\n\n' % os.path.abspath(code))
         f.write('Runtime %s, translator %s, repo %s, GPU %s, display %s%s.\n\n' % (runtime, tr_hash, commit, gpu, hidden.display if hidden else 'visible', ', recorded as the baseline' if baseline else ''))
-        f.write('| game | verdict | frames | FPS | p99 ms | GPU ms | silences | memory MB | picture | report |\n|---|---|---|---|---|---|---|---|---|---|\n')
+        f.write('| game | verdict | frames | FPS | p99 ms | GPU ms | silences | memory MB | picture | report | chip |\n|---|---|---|---|---|---|---|---|---|---|---|\n')
         fmt = lambda v, p='%.1f': '-' if v is None else p % v
         for k, v in results.items():
             m = v['metrics']
-            f.write('| %s%s | %s | %d | %s | %s | %s | %d | %s | %s | %s |\n' % (k, ' (smoke)' if v['kind'] == 'smoke' else '', v['verdict'], m['frames'], fmt(m['fps']), fmt(m['p99_ms']), fmt(m['gpu_ms'], '%.2f'),
+            f.write('| %s%s | %s | %d | %s | %s | %s | %d | %s | %s | %s | %s |\n' % (k, ' (smoke)' if v['kind'] == 'smoke' else '', v['verdict'], m['frames'], fmt(m['fps']), fmt(m['p99_ms']), fmt(m['gpu_ms'], '%.2f'),
                     m['zero_runs'], ('%d (peak %d)' % (m['pss_med_mb'], m['pss_mb'])) if m.get('pss_med_mb') and m.get('pss_mb') else m.get('pss_mb', '-'), 'black' if (m['brightness'] or 0) < 6 else 'moving' if m['moving'] else 'still',
-                    'ok' if m.get('report') else 'none'))
+                    'ok' if m.get('report') else 'none', pc_state.words(m.get('pc'))))
         for k, v in results.items():
             if v['reasons']: f.write('\n**%s** (%s)\n' % (k, v['verdict']) + ''.join('- %s\n' % r for r in v['reasons']))
     say('\n%s: %s  (%s)\n' % (rmd5[:8], overall.upper(), os.path.join(outdir, 'summary.md')))
@@ -556,7 +675,9 @@ def main():
     ap.add_argument('--code', help='a folder with <Name>/<Name>_code.so: run these game-code libraries instead of the games\' own; the verdict goes to bin/code-checks.json, never to runtime-checks.json')
     ap.add_argument('--exe', action='append', default=[], metavar='PROGRAM[=NAME]', help='check this game program (any folder layout, any install: a release\'s one-folder game) instead of the shelf\'s games; =NAME runs and judges it with that shelf game\'s recipe and baseline. May be given more than once. A trial: nothing is recorded but the summary; the program\'s saves and settings are copied, its prepared graphics shared as in any check')
     ap.add_argument('--visible', action='store_true', help='run the games in a window on the desktop (the default hides them on a headless output)')
+    ap.add_argument('--stall-ref', nargs='+', metavar='CHECK_FOLDER', help='no run: keep the longest frame and the replay end of these finished check folders (a check that passed) as the figures for baselines that have none (checks/stall-ref.json)')
     a = ap.parse_args()
+    if a.stall_ref: stall_ref(a.stall_ref); return
     if a.full and not a.proof: sys.exit('--full only goes with --proof')
     if a.proof and a.baseline: sys.exit('a baseline needs the full run of every game: no --proof')
     if a.code and a.baseline: sys.exit('a baseline is recorded with the games\' own code: no --code')

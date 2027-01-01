@@ -167,8 +167,8 @@ Item {
             height: shadowSource.height
             blurEnabled: true
             blurMax: 64
-            blur: 0.35 + 0.65 * Math.max(box.lift, Math.min(box.pull, 1) * 0.5)
-            opacity: Theme.light ? 0.04 + 0.26 * box.lift : 0.35 + 0.25 * box.lift   // on a white stage the cases' shadows ran into one grey band
+            blur: 0.85 + 0.15 * Math.max(box.lift, Math.min(box.pull, 1) * 0.5)
+            opacity: Theme.light ? 0.04 + 0.26 * box.lift : 0.2 + 0.4 * box.lift   // on a white stage the cases' shadows ran into one grey band
         }
 
         // The spine face: turns about its edge with the cover; the artwork inside is narrowed to the box's depth

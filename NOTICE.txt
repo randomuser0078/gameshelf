@@ -99,6 +99,13 @@ Added since 2026-12-01 (Game Shelf work; each keeps its licence text beside it):
 - third_party/overlay-fonts (runtime/overlay_fonts.h) and third_party/shared-fonts: cuts of Noto Sans by Google (SIL Open Font
   License 1.1, OFL.txt beside them; Noto declares no Reserved Font Name). The shared-font stand-ins were made with nxnative's
   make_shared_fonts.py and make_ext_font.py (MIT, (c) seedds).
+- the looks' fonts, cuts in runtime/overlay_look_fonts.h and whole in Game Shelf: Barlow Condensed (The Barlow Project Authors), Lexend
+  (The Lexend Project Authors) and Geist (The Geist Project Authors), SIL Open Font License 1.1 (OFL-barlowcondensed.txt,
+  OFL-lexend.txt, OFL-geist.txt in third_party/overlay-fonts; in a release also gameshelf/licenses/look-fonts).
+- runtime/joy2: the Switch 2 controllers' Bluetooth protocol (joy2_proto.h, tests/joy2_proto_test.c) is nxnative's
+  dm/host/switch2_proto.h @ 3243fea02 (MIT, (c) seedds; LICENSE-nxnative.txt beside it); the report-rate descriptor in
+  joy2_link.c follows mkw-recomp (github.com/adriadam10/mkw-recomp, MIT). The Mii editor's answers in runtime/mii_db.h
+  follow nxnative, the 5.1 channels of the 3D reverb mkw-recomp and totk-pc-recomp (MIT).
 - tools/nxshader/spirv_bin: spirv-opt and spirv-val from SPIRV-Tools (Apache-2.0, The Khronos Group) with SPIRV-Headers
   (MIT-style Khronos licence), built from pinned source (BUILD.txt there).
 - tools/nxshader/xlate_bin/dmsh_xlate as one native program: it compiles in the .NET runtime libraries (MIT, .NET Foundation;

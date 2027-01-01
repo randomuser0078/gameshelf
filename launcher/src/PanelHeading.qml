@@ -10,13 +10,13 @@ Column {
     topPadding: 10
     Text {
         id: head
-        color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 12; font.weight: Font.Bold; font.letterSpacing: 1.8
+        color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(12); font.weight: Theme.wt(Font.Bold); font.letterSpacing: 1.8
     }
     Text {
         visible: parent.detail !== ""
         width: parent.width
         text: parent.detail
         wrapMode: Text.WordWrap
-        color: Theme.c("#6e6e76"); font.family: "Noto Sans"; font.pixelSize: 13
+        color: Theme.c("#6e6e76"); font.family: Theme.family; font.pixelSize: Theme.px(13)
     }
 }

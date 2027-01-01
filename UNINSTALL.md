@@ -29,7 +29,7 @@ Outside it there are only:
 | Per-game app launcher entries (**Add to app launcher** in a case) | `~/.local/share/applications/gameshelf-game-*.desktop` |
 | Folder settings, only if you moved the folder or the games | `~/.config/switchrecomp/paths.env` |
 | The games, only if you chose another games folder | **Options → Folders → Games folder** |
-| Game Shelf itself | the release folder you unpacked, or the `.AppImage` file you downloaded |
+| Game Shelf itself | the release folder you unpacked, or the `.AppImage` file you downloaded; after an update from Help → About also the earlier version kept beside it, `<name>.old-<version>` |
 
 Removing everything, with the defaults and the release folder unpacked at `~/GameShelf`:
 

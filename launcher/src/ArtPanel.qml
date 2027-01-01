@@ -15,8 +15,10 @@ PanelFrame {
     property bool failed: false
 
     title: qsTr("Pictures")
+    menuHead: shortTitle(gameTitle)
     subtitle: qsTr("%1 · Choose a picture from a file, or one the game took (F12 or F3 while playing). It is copied into Game Shelf, so you can move or delete the original afterwards.").arg(gameTitle)
     maxWidth: 1140
+    icon: "pic"
 
     readonly property var art: gameIndex >= 0 && backend.arts.length > gameIndex ? backend.arts[gameIndex] : ({})
     onVisibleChanged: if (visible) { message = ""; picking = ""; shots = backend.gameShots(gameIndex) }
@@ -63,7 +65,7 @@ PanelFrame {
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Remove")
                     color: removeMouse.containsMouse ? Theme.c("#ff4d58") : Theme.c("#8a8a92")
-                    font.family: "Noto Sans"; font.pixelSize: 13; font.weight: Font.DemiBold
+                    font.family: Theme.family; font.pixelSize: Theme.px(13); font.weight: Theme.wt(Font.DemiBold)
                     MouseArea { id: removeMouse; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: panel.done(backend.clearArt(panel.gameIndex, slot.kind), qsTr("Picture removed.")) }
                 }
@@ -91,11 +93,11 @@ PanelFrame {
                     color: Theme.c("#cc141416"); border.color: Theme.c("#3a3a40"); border.width: 1
                     Text { id: noneText; anchors.centerIn: parent
                            text: slot.fallback ? qsTr("Uses the cover") : qsTr("None yet")
-                           color: Theme.c("#c8c8cc"); font.family: "Noto Sans"; font.pixelSize: 13; font.weight: Font.DemiBold }
+                           color: Theme.c("#c8c8cc"); font.family: Theme.family; font.pixelSize: Theme.px(13); font.weight: Theme.wt(Font.DemiBold) }
                 }
             }
             Text { width: parent.width; wrapMode: Text.WordWrap; text: slot.use; color: Theme.c("#8a8a92")
-                   font.family: "Noto Sans"; font.pixelSize: 13; lineHeight: 1.2 }
+                   font.family: Theme.family; font.pixelSize: Theme.px(13); lineHeight: 1.2 }
             Row {
                 id: btnRow
                 width: parent.width
@@ -138,7 +140,7 @@ PanelFrame {
             color: Theme.c("#19191c"); border.color: Theme.c("#26262a"); border.width: 1
             Text { anchors.centerIn: parent; width: parent.width - 40; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
                    text: qsTr("None yet. While playing, press F3 for a screenshot or F12 for a report; they show up here.")
-                   color: Theme.c("#9a9aa2"); font.family: "Noto Sans"; font.pixelSize: 14 }
+                   color: Theme.c("#9a9aa2"); font.family: Theme.family; font.pixelSize: Theme.px(14) }
         }
         Flow {
             width: parent.width

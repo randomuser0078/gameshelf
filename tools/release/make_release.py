@@ -487,6 +487,11 @@ def main():
             os.makedirs(os.path.join(tmp, 'gameshelf', 'licenses', 'noto-sans'))
             for n in ('OFL.txt', 'SOURCE.txt'):
                 shutil.copy2(os.path.join(tmp, 'gameshelf-src', 'fonts', n), os.path.join(tmp, 'gameshelf', 'licenses', 'noto-sans', n))
+        look_ofl = sorted(n for n in os.listdir(os.path.join(tmp, 'gameshelf-src', 'fonts')) if n.startswith('OFL-')) if os.path.isdir(os.path.join(tmp, 'gameshelf-src', 'fonts')) else []
+        if look_ofl:   # the looks' fonts: one licence each, and the note saying which files were cut
+            os.makedirs(os.path.join(tmp, 'gameshelf', 'licenses', 'look-fonts'))
+            for n in look_ofl + ['SOURCE.txt']:
+                shutil.copy2(os.path.join(tmp, 'gameshelf-src', 'fonts', n), os.path.join(tmp, 'gameshelf', 'licenses', 'look-fonts', n))
         shutil.rmtree(os.path.join(tmp, 'gameshelf-src'))
         lic = gameshelf_licenses(os.path.join(tmp, 'gameshelf', 'licenses'), bundled_system)   # d1: Qt, SDL2, system libraries
         print('  licences: %s' % ', '.join(lic))

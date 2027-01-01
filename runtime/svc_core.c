@@ -4,6 +4,7 @@
 /* sm, am, set, time, acc, apm and a bunch of stub services that just say ok (nifm, shop, prepo...) */
 #include "rt.h"
 #include "audio.h"
+#include "mii_db.h"
 #include <math.h>
 
 extern int ipc_warn_once(const char*, u32);
@@ -651,6 +652,29 @@ static void kbi_request(SvcObj* acc, SvcObj* st) {
   }  /* disappear: Default reply with the hidden state */
 }
 
+/* the player's own miis (mii_db.h), and SWR_MII_EDITOR=0: the editor always says "cancelled" and the list stays empty */
+static MiiDb g_miis;
+static PMutex g_miis_mu;
+static void mii_charinfo(u8 ci[0x58], u32 index);
+static int miis_on(void) {
+  static int on = -1;
+  if(on < 0) {
+    const char* e = getenv("SWR_MII_EDITOR");
+    on = !(e && *e == '0');
+  }
+  return on;
+}
+static MiiDb* miis_lock(void) { /* loaded at the first use */
+  pm_lock(&g_miis_mu);
+  if(!g_miis.loaded) {
+    char p[GAME_PATHS_N + 40];
+    snprintf(p, sizeof p, "%smii_database.bin", g_gp.save);
+    if(miis_on()) mii_db_load(&g_miis, p);
+    g_miis.loaded = 1;
+  }
+  return &g_miis;
+}
+
 /* library applets (swkbd, error...) finish right away with an empty result */
 static int am_lib_accessor(SvcObj* o, IpcCtx* c) {
   switch(c->cmd) {
@@ -700,7 +724,22 @@ static int am_lib_accessor(SvcObj* o, IpcCtx* c) {
           o->u[5]++;
           svcobj_unref(st);
         }
+      } else if(o->u[2] == 0x12) { /* MiiEdit: the common arguments (0x20 bytes), then its own (0x100): s32 version, u32 mode, s32 key code, the CharInfo to edit */
+        SvcObj* st = ipc_in_obj(c, 0);
+        if(st) {
+          StorageData* sd = st->data;
+          if(o->u[7] && sd && sd->size >= MII_EDIT_IN && o->data) {
+            u32 mode;
+            memcpy(&mode, sd->d + 4, 4);
+            memcpy(o->data, sd->d + MII_EDIT_CI_AT, MII_CI);
+            o->u[6] = (u64)mode + 1;
+          }
+          svcobj_unref(st);
+        }
       }
+      return 0;
+    case 170: /* the Switch 2's SDK asks for one more event before the start (b51). Without a handle it waited on handle 0 and the game stopped */
+      out_copy_h(c, ev_handle(kevent_new("applet event 170", 0)));
       return 0;
     case 20:
     case 25:
@@ -783,11 +822,17 @@ static int am_lib_accessor(SvcObj* o, IpcCtx* c) {
                             is no Mii editor here: answered "cancelled". All zeros read as "made, at index 0" of a database that holds none:
                             Mario Kart 8 Deluxe took a null Mii from it and crashed in nn::mii::CreateId::IsValid (its first "Select a Mii"
                             screen starts on Create a Mii) */
-        u8 r[0x100];
-        memset(r, 0, sizeof r);
-        r[0] = 1;
-        r[4] = r[5] = r[6] = r[7] = 0xFF;
-        if(n > sizeof r) n = sizeof r;
+        /* the Switch 2's games (u[7]: the applet id came packed) are answered as if the player saved the editor's first mii (mii_db.h) */
+        u8 r[0x80], base[MII_CI];
+        int made;
+        mii_charinfo(base, 0);
+        MiiDb* db = miis_lock();
+        u32 k = mii_edit_answer(db, o->u[7] && miis_on(), (int)o->u[6] - 1, o->data, base, plat_ns(), r, &made);
+        int kept = made >= 0 && mii_db_save(db);
+        pm_unlock(&g_miis_mu);
+        if(o->u[7]) n = k;
+        LOG("applet: Mii editor (mode %d): %s%s\n", (int)o->u[6] - 1, made >= 0 ? "a stock Mii made" : k == 0x80 ? "closed with no change" : "cancelled",
+            made >= 0 && !kept ? " (for this run only: the list could not be written)" : "");
         st = am_storage_new(n, r);
       } else if(id == 0x0C) {
         /* the controller applet ("connect controllers"), b25: as on the console when the controllers already fit, it closes at once and
@@ -855,8 +900,12 @@ static int am_lac(SvcObj* o, IpcCtx* c) { /* ILibraryAppletCreator */
     case 3: { /* CreateLibraryApplet(id, mode). 3 is the newer one (SDK 20, tomodachi uses it for swkbd)
                          with the same first args, it has to return the object or the game calls through a null
                          pointer */
-      SvcObj* a = svcobj_new("ILibraryAppletAccessor", am_lib_accessor, 0);
+      SvcObj* a = svcobj_new("ILibraryAppletAccessor", am_lib_accessor, MII_CI);
       a->u[2] = in32(c, 0);
+      if(a->u[2] > 0xFF) { /* the Switch 2's SDK packs more into the id (Sports Resort's Mii editor: 0x01020012); the applet is its low byte (b51) */
+        a->u[2] &= 0xFF;
+        a->u[7] = a->u[2] == 0x12; /* 0x0C keeps its own things in u[7] */
+      }
       a->u[3] = in32(c, 4);
       out_obj(c, a);
       {
@@ -1977,6 +2026,23 @@ static int auddev_disp(SvcObj* o, IpcCtx* c) {
       return 0;
     }
     case 5: out32(c, 2); return 0;
+    case 1:
+    case 7: { /* SetAudioDeviceOutputVolume(name, volume): not applied; which device and how loud is logged first (12-30: Donkey Kong and Mario Kart send 1.0, then 2.0) */
+      static u32 said;
+      u64 a = 0, s = 0;
+      char dev[64] = "";
+      float v;
+      u32 raw = in32(c, 0);
+      memcpy(&v, &raw, 4);
+      buf_in(c, 0, &a, &s);
+      if(a && s) {
+        size_t n = s < sizeof dev - 1 ? s : sizeof dev - 1;
+        memcpy(dev, GP(a), n);
+        dev[n] = 0;
+      }
+      if(said++ < 20) LOG("audio: the game sets device \"%s\" to volume %.2f (not applied)\n", dev, v);
+      return 0;
+    }
   }
   return 0;
 }
@@ -4410,12 +4476,21 @@ enum { MII_DEFAULTS = 6 };
 static void mii_get(IpcCtx* c, u32 elem) {
   u32 flag = in32(c, 0), n = 0;
   u64 a = 0, bs = 0;
-  if(flag & 2) buf_out(c, 0, &a, &bs);
-  if(a && bs) {
+  if(flag & 3) buf_out(c, 0, &a, &bs);
+  if(a && bs && (flag & 1)) { /* SourceFlag Database: the player's own, first */
     u8* d = GP(a);
-    for(; n < MII_DEFAULTS && (n + 1) * (u64)elem <= bs; n++) {
+    MiiDb* db = miis_lock();
+    for(; n < (u32)db->n && (n + 1) * (u64)elem <= bs; n++) {
+      memcpy(d + n * elem, db->ci[n], 0x58);
+      if(elem > 0x58) memset(d + n * elem + 0x58, 0, 4); /* CharInfoElement.source = Database */
+    }
+    pm_unlock(&g_miis_mu);
+  }
+  if(a && bs && (flag & 2)) {
+    u8* d = GP(a);
+    for(u32 i = 0; i < MII_DEFAULTS && (n + 1) * (u64)elem <= bs; i++, n++) {
       u8 ci[0x58];
-      mii_charinfo(ci, n);
+      mii_charinfo(ci, i);
       memcpy(d + n * elem, ci, 0x58);
       if(elem > 0x58) {
         u32 src = 1;
@@ -4427,29 +4502,58 @@ static void mii_get(IpcCtx* c, u32 elem) {
 }
 
 static int mii_db(SvcObj* o, IpcCtx* c) {
-  (void)o;
   static u32 seen[4];
   u32 b = c->cmd & 127;
   if(!(seen[b >> 5] & (1u << (b & 31)))) {
     seen[b >> 5] |= 1u << (b & 31);
     LOG("mii: IDatabaseService cmd %u (source flag %u)\n", c->cmd, in32(c, 0));
   }
-  if(c->cmd == 2)
-    out32(c, (in32(c, 0) & 2) ? MII_DEFAULTS : 0); /* GetCount */
+  {
+    static int all = -1; /* SWR_MII_LOG=1: every call */
+    if(all < 0) all = getenv("SWR_MII_LOG") != NULL;
+    if(all) {
+      LOG("mii: cmd %u, arguments", c->cmd);
+      for(u32 k = 0; k < 6; k++) LOG(" %08x", in32(c, k * 4));
+      LOG("; own miis %d\n", g_miis.n);
+    }
+  }
+  if(c->cmd == 2) {
+    u32 own = (u32)miis_lock()->n;
+    pm_unlock(&g_miis_mu);
+    out32(c, ((in32(c, 0) & 1) ? own : 0) + ((in32(c, 0) & 2) ? MII_DEFAULTS : 0)); /* GetCount */
+  }
   else if(c->cmd == 3)
     mii_get(c, 0x5C); /* Get: CharInfoElement[] */
   else if(c->cmd == 4)
     mii_get(c, 0x58); /* Get1: CharInfo[] */
-  else if(c->cmd == 0)
-    out32(c, 0);
-  else if(c->cmd == 1)
-    out8(c, 0); /* IsFullDatabase */
+  else if(c->cmd == 0) { /* IsUpdated: has the list changed since this session last asked (u[0]: its length then, it only grows). Always "no", Sports Resort
+                            never read the list again after the editor and its new mii did not show (b51) */
+    u64 own = (u64)miis_lock()->n;
+    pm_unlock(&g_miis_mu);
+    out32(c, (in32(c, 0) & 1) && own != o->u[0]);
+    if(in32(c, 0) & 1) o->u[0] = own;
+  } else if(c->cmd == 1) {
+    out8(c, miis_lock()->n >= MII_DB_MAX); /* IsFullDatabase */
+    pm_unlock(&g_miis_mu);
+  }
   else if(c->cmd == 6 || c->cmd == 7)
     mii_default(c); /* BuildRandom / BuildDefault -> CharInfo */
-  /* UpdateLatest / GetIndex look a mii up in the database, which is empty: NotFound, and the game keeps its own copy.
-     answered as success with no data, Mario Kart 8 Deluxe took an all-zero CharInfo for the Mii in its save */
-  else if(c->cmd == 5 || c->cmd == 21)
-    return RC(126, 4);
+  /* UpdateLatest / GetIndex look a mii up in the player's own: NotFound when it is not there, and the game keeps its own copy.
+     answered as success with no data, Mario Kart 8 Deluxe took an all-zero CharInfo for the Mii in its save. The mii sits at the start of
+     the arguments or after a word (UpdateLatest's source flag): both are tried, a create id is 16 random bytes */
+  else if(c->cmd == 5 || c->cmd == 21) {
+    u8 ci[MII_CI];
+    MiiDb* db = miis_lock();
+    int i = c->raw_size >= 16 ? mii_db_find(db, c->raw) : -1;
+    if(i < 0 && c->raw_size >= 20) i = mii_db_find(db, c->raw + 4);
+    if(i >= 0) memcpy(ci, db->ci[i], MII_CI);
+    pm_unlock(&g_miis_mu);
+    if(i < 0) return RC(126, 4);
+    if(c->cmd == 21)
+      out32(c, (u32)i);
+    else
+      outbytes(c, ci, MII_CI);
+  }
   return 0;
 }
 

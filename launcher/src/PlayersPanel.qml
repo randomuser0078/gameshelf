@@ -10,11 +10,12 @@ PanelFrame {
     title: qsTr("Players")
     subtitle: qsTr("Which controller is which player, for every game. Move a controller up or down to change its player number.")
     maxWidth: 900
+    icon: "men"
 
     readonly property var seats: controls.seats || []
     readonly property int connected: seats.filter(s => s && !s.empty).length
     readonly property bool joycons: seats.some(s => s && !s.empty && String(s.kind || "").startsWith("joycon"))
-    readonly property bool paired: seats.some(s => s && s.kind === "joycon-pair")
+    readonly property bool paired: seats.some(s => s && (s.kind === "joycon-pair" || s.kind === "joycon2-pair"))
     // a move that would leave Player 1 empty is not offered: a game moves a controller up to Player 1 by itself
     function canSwap(a, b) {
         if (a < 0 || b < 0 || a > 3 || b > 3) return false
@@ -46,7 +47,7 @@ PanelFrame {
                 color: rowItem.seat.empty ? "transparent" : Theme.c("#dc1f26")
                 border.color: rowItem.seat.empty ? Theme.c("#3a3a40") : "transparent"; border.width: 1
                 Text { anchors.centerIn: parent; text: rowItem.index + 1
-                       color: rowItem.seat.empty ? Theme.c("#6e6e76") : Theme.c("white"); font.family: "Noto Sans"; font.pixelSize: 18; font.weight: Font.Bold }
+                       color: rowItem.seat.empty ? Theme.c("#6e6e76") : Theme.written; font.family: Theme.family; font.pixelSize: Theme.px(18); font.weight: Theme.wt(Font.Bold) }
             }
             ControllerTest {
                 visible: !rowItem.seat.empty
@@ -62,7 +63,7 @@ PanelFrame {
                 Text {
                     width: parent.width; elide: Text.ElideRight
                     text: rowItem.seat.empty ? qsTr("Player %1: nobody yet").arg(rowItem.index + 1) : rowItem.seat.name || qsTr("Controller")
-                    color: rowItem.seat.empty ? Theme.c("#6e6e76") : Theme.c("#f4f4f5"); font.family: "Noto Sans"; font.pixelSize: 17
+                    color: rowItem.seat.empty ? Theme.c("#6e6e76") : Theme.c("#f4f4f5"); font.family: Theme.family; font.pixelSize: Theme.px(17)
                     font.weight: rowItem.seat.empty ? Font.Normal : Font.DemiBold
                 }
                 Text {
@@ -76,7 +77,7 @@ PanelFrame {
                              : rowItem.seat.batteryLow ? qsTr(" · battery low")
                              : rowItem.seat.battery ? qsTr(" · wireless") : "")
                     color: rowItem.seat.batteryLow ? Theme.c("#f0b429") : Theme.c("#8a8a92")
-                    font.family: "Noto Sans"; font.pixelSize: 14
+                    font.family: Theme.family; font.pixelSize: Theme.px(14)
                 }
             }
             Row {
@@ -98,7 +99,7 @@ PanelFrame {
         PanelButton { label: qsTr("Add controller…"); onClicked: panel.openPairing() }
         // a Joy-Con pair plays as one controller; separated, each Joy-Con is its own player held sideways
         PanelButton { visible: panel.joycons && panel.paired; label: qsTr("Separate Joy-Cons"); onClicked: backend.setOption("joycons", "separate") }
-        PanelButton { visible: panel.joycons && !panel.paired; label: qsTr("Combine Joy-Cons"); onClicked: backend.setOption("joycons", "pair") }
+        PanelButton { visible: panel.joycons && !panel.paired && backend.options.joycons === "separate"; label: qsTr("Combine Joy-Cons"); onClicked: backend.setOption("joycons", "pair") }
     }
 
     footer: [
@@ -115,7 +116,7 @@ PanelFrame {
                     Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Theme.c("#2f9e5a") }
                     Text { anchors.verticalCenter: parent.verticalCenter
                            text: qsTr("Saved automatically. Games seat the controllers this way the next time they start.")
-                           color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 14 }
+                           color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(14) }
                 }
             }
         }

@@ -5,6 +5,8 @@ import GameShelfTheme
 // once and applies the next time a game starts. Everything comes from backend.options / backend.setOption.
 PanelFrame {
     id: panel
+    signal pickLook(string look)      // 2026-12-31: changed by Main.qml, with its animation (LookSwap)
+    property string lookComing: ""    // the one on its way
     signal openControls(string kind)   // "keys" or "pad": the bindings page to open
     signal openPairing()
     signal openPlayers()   // 2026-12-28: which controller is which player
@@ -17,6 +19,7 @@ PanelFrame {
     property string uninstallAsk: ""   // b45: the game (its program's path) whose Uninstall was pressed: its row shows the two choices
     property bool folderNoteFailed: false
     title: qsTr("Options")
+    tabIcons: ["pad", "snd", "gear", "win", "graph"]
     subtitle: qsTr("For every game on the shelf.")
 
     readonly property var o: backend.options
@@ -114,7 +117,7 @@ PanelFrame {
         spacing: 14
         PanelHeading {
             text: qsTr("GAME SHELF SOUNDS"); topPadding: 0
-            detail: qsTr("A tap when you point at a case, and a sound as a case opens and closes.")
+            detail: (Theme.skin !== "" ? qsTr("A tap as you move through the games, and a sound as a list opens and closes.") : qsTr("A tap when you point at a case, and a sound as a case opens and closes."))
         }
         Flow {
             width: parent.width
@@ -142,7 +145,7 @@ PanelFrame {
         Column {
             width: parent.width
             spacing: 10
-            PanelHeading { text: qsTr("DISPLAY MODE"); detail: qsTr("A game can have its own, chosen inside its case.") }
+            PanelHeading { text: qsTr("DISPLAY MODE"); detail: (Theme.skin !== "" ? qsTr("A game can have its own, among its own options.") : qsTr("A game can have its own, chosen inside its case.")) }
             OptionChoice {
                 label: qsTr("Automatic"); badge: qsTr("Recommended")
                 detail: qsTr("Docked on a dedicated graphics chip, handheld on an integrated one.")
@@ -173,7 +176,7 @@ PanelFrame {
                 width: parent.width; wrapMode: Text.WordWrap
                 text: !panel.o.chipsKnown ? qsTr("Looking for graphics chips…")
                                           : qsTr("No graphics chip that can run games was found. Setup says what is missing.")
-                color: Theme.c("#a8a8b0"); font.family: "Noto Sans"; font.pixelSize: 14
+                color: Theme.c("#a8a8b0"); font.family: Theme.family; font.pixelSize: Theme.px(14)
             }
             OptionChoice {
                 visible: parent.chips.length === 1
@@ -239,7 +242,7 @@ PanelFrame {
         width: parent.width
         spacing: 14
         // b31: the system language games read
-        PanelHeading { text: qsTr("GAME LANGUAGE"); topPadding: 0; detail: qsTr("A game can have its own, chosen inside its case.") }
+        PanelHeading { text: qsTr("GAME LANGUAGE"); topPadding: 0; detail: (Theme.skin !== "" ? qsTr("A game can have its own, among its own options.") : qsTr("A game can have its own, chosen inside its case.")) }
         PanelButton {
             readonly property var names: ({"ja": "日本語", "en-US": "English (US)", "en-GB": "English (UK)", "fr": "Français", "fr-CA": "Français (Canada)",
                 "de": "Deutsch", "it": "Italiano", "es": "Español (España)", "es-419": "Español (Latinoamérica)", "nl": "Nederlands",
@@ -257,7 +260,7 @@ PanelFrame {
             OptionChoice {
                 width: panel.colW
                 label: qsTr("Last played first")
-                detail: qsTr("The game you played last stands on the left.")
+                detail: (Theme.skin !== "" ? qsTr("The game you played last comes first.") : qsTr("The game you played last stands on the left."))
                 chosen: panel.o.order === "recent"
                 onPicked: backend.setOption("order", "recent")
             }
@@ -267,6 +270,31 @@ PanelFrame {
                 detail: qsTr("In the order the games were added.")
                 chosen: panel.o.order === "added"
                 onPicked: backend.setOption("order", "added")
+            }
+        }
+        // 2026-12-31: the look: how the home screen and the pause menu are laid out (Look*.qml; the runtime's overlay_looks.h)
+        PanelHeading {
+            text: qsTr("LOOK")
+            detail: qsTr("How Game Shelf and the pause menu inside a game are laid out. It can't be changed while a game is running.")
+        }
+        Flow {
+            width: parent.width
+            spacing: 24
+            Repeater {
+                model: [{ v: "classic", t: qsTr("Classic"), d: qsTr("Game cases standing on a shelf.") },
+                        { v: "layers", t: qsTr("Layers"), d: qsTr("Every game a slanted strip of its own picture.") },
+                        { v: "dial", t: qsTr("Dial"), d: qsTr("Turn a metal dial, with the game in its lens.") },
+                        { v: "clean", t: qsTr("Clean"), d: qsTr("Names on one side, the game on the other. Nothing else.") },
+                        { v: "cinema", t: qsTr("Cinema"), d: qsTr("The game fills the screen. The rest shows only while you choose.") },
+                        { v: "glass", t: qsTr("Glass"), d: qsTr("The game fills the screen, with its menu on a pane of frosted glass.") }]
+                OptionChoice {
+                    required property var modelData
+                    width: panel.colW
+                    label: modelData.t; badge: modelData.v === "classic" ? qsTr("Default") : ""
+                    detail: modelData.d
+                    chosen: (panel.lookComing || panel.o.look || "classic") === modelData.v
+                    onPicked: panel.pickLook(modelData.v)
+                }
             }
         }
         // 2026-12-16: Dark Mode, the black and red look (the default), or Light Mode, white and blue (Theme.qml);
@@ -281,14 +309,14 @@ PanelFrame {
             OptionChoice {
                 width: panel.colW
                 label: qsTr("Dark Mode"); badge: qsTr("Default")
-                detail: qsTr("Black and red.")
+                detail: Theme.skin !== "" ? qsTr("Dark backgrounds.") : qsTr("Black and red.")
                 chosen: panel.o.appearance !== "light"
                 onPicked: backend.setOption("appearance", "dark")
             }
             OptionChoice {
                 width: panel.colW
                 label: qsTr("Light Mode")
-                detail: qsTr("White and blue.")
+                detail: Theme.skin !== "" ? qsTr("Light backgrounds.") : qsTr("White and blue.")
                 chosen: panel.o.appearance === "light"
                 onPicked: backend.setOption("appearance", "light")
             }
@@ -315,8 +343,8 @@ PanelFrame {
                 x: 16; y: 12; width: parent.width - 32
                 readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
                 text: backend.shelfFolder
-                color: Theme.c("#ececee"); selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.c("white")
-                font.family: "Noto Sans"; font.pixelSize: 15
+                color: Theme.c("#ececee"); selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.written
+                font.family: Theme.family; font.pixelSize: Theme.px(15)
             }
         }
         PanelButton {
@@ -365,8 +393,8 @@ PanelFrame {
                 x: 16; y: 12; width: parent.width - 32
                 readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
                 text: backend.buildsFolder
-                color: Theme.c("#ececee"); selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.c("white")
-                font.family: "Noto Sans"; font.pixelSize: 15
+                color: Theme.c("#ececee"); selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.written
+                font.family: Theme.family; font.pixelSize: Theme.px(15)
             }
         }
         PanelNote { visible: panel.folderNote !== ""; text: panel.folderNote; failed: panel.folderNoteFailed }
@@ -390,8 +418,8 @@ PanelFrame {
                 x: 16; y: 12; width: parent.width - 32
                 readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
                 text: backend.packageFolder !== "" ? backend.packageFolder : qsTr("Not chosen yet")
-                color: backend.packageFolder !== "" ? Theme.c("#ececee") : Theme.c("#8a8a92"); selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.c("white")
-                font.family: "Noto Sans"; font.pixelSize: 15
+                color: backend.packageFolder !== "" ? Theme.c("#ececee") : Theme.c("#8a8a92"); selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.written
+                font.family: Theme.family; font.pixelSize: Theme.px(15)
             }
         }
         PanelButton {
@@ -413,7 +441,7 @@ PanelFrame {
             visible: !panel.st.known
             width: parent.width; wrapMode: Text.WordWrap
             text: panel.st.failed ? panel.st.message : qsTr("Measuring… large games take a few seconds each.")
-            color: Theme.c("#a8a8b0"); font.family: "Noto Sans"; font.pixelSize: 14
+            color: Theme.c("#a8a8b0"); font.family: Theme.family; font.pixelSize: Theme.px(14)
         }
         // the whole shelf, and the clean-up for all of it
         Rectangle {
@@ -426,11 +454,11 @@ PanelFrame {
                 spacing: 10
                 Row {
                     spacing: 10
-                    Text { text: qsTr("All games"); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                    Text { text: panel.size(panel.st.total); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16 }
+                    Text { text: qsTr("All games"); color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(16); font.weight: Theme.wt(Font.DemiBold) }
+                    Text { text: panel.size(panel.st.total); color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(16) }
                     Text {
                         visible: panel.st.measuring === true
-                        text: qsTr("measuring again…"); color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 14
+                        text: qsTr("measuring again…"); color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(14)
                         anchors.baseline: parent.children[0].baseline
                     }
                 }
@@ -439,7 +467,7 @@ PanelFrame {
                     text: (panel.st.cleanable || 0) >= panel.minClean
                           ? qsTr("Clean up can free %1: shader translations left behind when the translator was updated. No game uses them, nothing has to be prepared again and games play the same.").arg(panel.size(panel.st.cleanable))
                           : qsTr("Nothing to clean up: no game keeps old shader translations.")
-                    color: Theme.c("#a8a8b0"); font.family: "Noto Sans"; font.pixelSize: 14
+                    color: Theme.c("#a8a8b0"); font.family: Theme.family; font.pixelSize: Theme.px(14)
                 }
                 PanelButton {
                     visible: (panel.st.cleanable || 0) >= panel.minClean
@@ -467,12 +495,12 @@ PanelFrame {
                         Text {
                             id: titleText
                             width: parent.width - totalText.implicitWidth - 12; elide: Text.ElideRight
-                            text: gameRow.modelData.title; color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 15; font.weight: Font.DemiBold
+                            text: gameRow.modelData.title; color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(15); font.weight: Theme.wt(Font.DemiBold)
                         }
                         Text {
                             id: totalText
                             anchors.right: parent.right
-                            text: panel.size(gameRow.modelData.total); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 15
+                            text: panel.size(gameRow.modelData.total); color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(15)
                         }
                     }
                     // one bar, a part each, in proportion
@@ -499,7 +527,7 @@ PanelFrame {
                                 Rectangle { width: 8; height: 8; radius: 2; color: panel.partColors[modelData]; anchors.verticalCenter: parent.verticalCenter }
                                 Text {
                                     text: panel.partNames[modelData] + " " + panel.size(gameRow.modelData.parts[modelData])
-                                    color: Theme.c("#a8a8b0"); font.family: "Noto Sans"; font.pixelSize: 13
+                                    color: Theme.c("#a8a8b0"); font.family: Theme.family; font.pixelSize: Theme.px(13)
                                 }
                             }
                         }
@@ -525,7 +553,7 @@ PanelFrame {
                             width: parent.width; wrapMode: Text.WordWrap
                             text: qsTr("Uninstall %1? It leaves the shelf and its files are deleted from this PC for good (%2). The game file you added it from is not touched, so you can add it again.")
                                   .arg(gameRow.modelData.title).arg(panel.size(gameRow.modelData.total))
-                            color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 14
+                            color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(14)
                         }
                         Flow {
                             width: parent.width; spacing: 10
@@ -550,7 +578,7 @@ PanelFrame {
         Text {
             width: parent.width; wrapMode: Text.WordWrap
             text: qsTr("To remove Game Shelf itself, see UNINSTALL.md, beside Game Shelf: it lists every folder Game Shelf and its games write to.")
-            color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 13
+            color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(13)
         }
     }
 
@@ -560,7 +588,7 @@ PanelFrame {
             Rectangle { width: 8; height: 8; radius: 4; color: Theme.c("#2f9e5a"); anchors.verticalCenter: parent.verticalCenter }
             Text {
                 text: qsTr("Saved automatically. Changes apply the next time a game starts.")
-                color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 14
+                color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(14)
             }
         }
     ]

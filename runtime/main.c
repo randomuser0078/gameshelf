@@ -452,7 +452,7 @@ static void ini_apply(const char* k, const char* v) {
     snprintf(g_opt_swkbd, sizeof g_opt_swkbd, "%s", v);
   } else if(!strcmp(k, "overlay") || !strcmp(k, "overlay_fps") || !strcmp(k, "pause_on_disconnect") ||
             !strcmp(k, "pause_on_focus_loss") || !strcmp(k, "clock_24h") || !strcmp(k, "volume") || !strcmp(k, "mute") || !strcmp(k, "background_audio") ||
-            !strcmp(k, "present_mode")) {
+            !strcmp(k, "present_mode") || !strcmp(k, "skate_tip")) {
     extern void ovl_ini(const char*, const char*);
     ovl_ini(k, v);
   } /* overlay.c */
@@ -1136,6 +1136,8 @@ int swr_main(int argc, char** argv) {
   load_hints();
   if(loader_load()) fatal("Could not load the game executables from %sexefs/", g_datadir);
   {
+    extern void save_recover(void);
+    save_recover();  /* runtime/save_tx.h: nothing unless SWR_SAVE_TX=1 or a copy from such a run is there */
     extern void cheats_init(void);
     cheats_init();   /* runtime/cheats.c: nothing unless ini cheats=1 */
   }

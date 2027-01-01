@@ -107,8 +107,11 @@ void backend_vibration_set_player(int p, float low, float high) {
 void backend_vibration_set(float low, float high) {
   backend_vibration_set_player(0, low, high);
 }
+void backend_haptic_set(int p, const float v[2][4]); /* joy2_seat.h: HD rumble */
 void backend_vibration_stop(void) {
   for(int p = 0; p < SWR_PLAYERS; p++) g_rum_low[p] = g_rum_high[p] = g_rum_pk_low[p] = g_rum_pk_high[p] = 0;
+  static const float none[2][4];
+  for(int p = 0; p < SWR_PLAYERS; p++) backend_haptic_set(p, none);
 }
 /* HD rumble -> a pad's rumble motors (dkb-pc-recomp's rumble_motor): HD rumble is felt at low amplitudes an ordinary motor hardly turns at,
    so the amplitude goes through a curve and a strength, and every pulse is held at least rumble_min_ms so the motor spins up at all.
@@ -402,6 +405,7 @@ typedef struct {
 static Seat g_seat[SWR_PLAYERS];                  /* the pad thread's */
 /* b33: a motion sample is put together from SDL's accelerometer and gyro readings of the same sensor time (they come as two events) */
 static void imu_side_feed(int s, int side, ImuSide* m, int gyro, const float* d, u64 t_us);
+static int j2_is(void* g); /* joy2_seat.h */
 static char g_seat_id[SWR_PLAYERS][72];           /* remembered (ini players=), under g_padlk */
 static char g_seat_name[SWR_PLAYERS][64];         /* the controller in each seat, "" = none, under g_padlk (the menu reads it) */
 static char g_seat_kind[SWR_PLAYERS];              /* its type for the live test's drawing (backend_tune_kind), under g_padlk */
@@ -576,6 +580,7 @@ static void dev_id(int idx, SDLGC* gc, char* out, size_t n) {
 static void seat_battery(int s) {
   Seat* t = &g_seat[s];
   t->batt_ns = plat_ns() | 1;
+  if(j2_is(t->gc)) return; /* a Switch 2 Joy-Con: the kernel does not know it (joy2_seat.h: no battery yet) */
   if(!t->addr[0]) {
     char one[18];
     pthread_mutex_lock(&g_padlk);
@@ -621,6 +626,8 @@ static void seat_take(int s, SDLGC* gc, int inst, const char* id, int want_motio
   /* SDL_GameControllerType: 1/2 Xbox 360/One, 3/4/7 PlayStation 3/4/5, 5 Switch Pro, 11/12/13 Joy-Con left/right/pair (SDL 2.24) */
   int ty = sdl.GetType ? sdl.GetType(gc) : 0;
   char kind = ty == 1 || ty == 2 ? 'x' : ty == 3 || ty == 4 || ty == 7 ? 's' : ty == 5 ? 'p' : ty == 11 ? 'L' : ty == 12 ? 'R' : ty == 13 ? 'J' : 'g';
+  /* a Joy-Con's name ends in which console it is from, S1 or S2 (2026-12-30: both kinds can sit at one game; joy2_seat.h) */
+  if(joy_kind(kind) && strlen(nm) + 4 < sizeof nm) strcat(nm, j2_is(gc) ? " S2" : " S1");
   pthread_mutex_lock(&g_padlk);
   snprintf(g_seat_name[s], sizeof g_seat_name[s], "%s", nm);
   g_seat_kind[s] = kind;
@@ -1069,10 +1076,12 @@ static void imu_fake(void) {
       hid_imu_sample(0, side, acc, gy, next);
     }
 }
+#include "joy2_seat.h" /* Switch 2 Joy-Cons over Bluetooth (SWR_JOY2_BLE=1): answered as SDL controllers */
 static void* pad_thread(void* arg) {
   (void)arg;
   sdl_load();
   if(!sdl.Init) return NULL;
+  j2_install();
   int want_motion = !getenv("SWR_MOTION") || atoi(getenv("SWR_MOTION"));
   u64 scan = 0;
   {
@@ -1096,6 +1105,9 @@ static void* pad_thread(void* arg) {
       g_regroup_until = 0;
       seat_first_filled();
     }
+    /* before the seats are looked at: a Switch 2 Joy-Con it forms again or loses is out of its seat before the new one looks for a seat
+       (2026-12-30: after it, Combine / Separate in the pause menu found the old seats taken and moved Player 1 to Player 3) */
+    j2_tick();
     for(int s = 0; s < SWR_PLAYERS; s++) {
       if(!g_seat[s].gc) continue;
       if(!sdl.Attached(g_seat[s].gc))
@@ -1216,7 +1228,7 @@ char backend_seat_single(int s, u64* buttons, i32* x, i32* y) {
     *x = sy == -32768 ? 32767 : -sy;
     *y = sx;
   }
-  *buttons = b;
+  *buttons = ovl_suppress_seat(1, s, b);
   return k;
 }
 /* players 2..4 (b25): their seat's controller, the keyboard if keyboard_player names them, test players (SWR_TEST_PLAYERS) */
@@ -1238,7 +1250,7 @@ static void players_poll(u64 kb, i32 klx, i32 kly, i32 krx, i32 kry) {
     int on = g_padsnap[s].on;
     pthread_mutex_unlock(&g_padlk);
     pad_poll_seat(s, &b, &lx, &ly, &rx, &ry, &g_motionx[s]);
-    b |= ovl_script_player(s);
+    b = ovl_suppress_seat(0, s, b | ovl_script_player(s));
     on = s < mx && (on || kp == s + 1 || s < g_test_players);
     PadState q = {b, lx, ly, rx, ry, 0, 0, 0};
     g_padx[s] = q;
@@ -1257,6 +1269,11 @@ int backend_joycons_get(void) {
   if(!any && plat_ns() >= g_regroup_until) return -1;
   int w = g_joy_want;
   return w >= 0 ? w : g_joy_paired > 0;
+}
+void backend_seat_kinds(char out[SWR_PLAYERS]) { /* 'L' / 'R' / 'J' a Joy-Con or a pair in that seat, 0 anything else */
+  pthread_mutex_lock(&g_padlk);
+  for(int s = 0; s < SWR_PLAYERS; s++) out[s] = joy_kind(g_seat_kind[s]) ? g_seat_kind[s] : 0;
+  pthread_mutex_unlock(&g_padlk);
 }
 void backend_joycons_set(int paired) {
   g_joy_want = paired ? 1 : 0;
@@ -1370,6 +1387,15 @@ int backend_tune_kind(int s, uint32_t* xheld) {
   *xheld = g_padsnap[s].xb;
   pthread_mutex_unlock(&g_padlk);
   return k;
+}
+/* the seat's Joy-Con is a Switch 2 one (its name ends in " S2", seat_take): the live test draws those */
+int backend_tune_s2(int s) {
+  if(s < 0 || s >= SWR_PLAYERS) return 0;
+  pthread_mutex_lock(&g_padlk);
+  size_t n = strlen(g_seat_name[s]);
+  int two = joy_kind(g_seat_kind[s]) && n > 3 && !strcmp(g_seat_name[s] + n - 3, " S2");
+  pthread_mutex_unlock(&g_padlk);
+  return two;
 }
 int backend_tune_live(int s, int32_t ax[6], uint64_t* pb) {
   if(s < 0 || s >= SWR_PLAYERS) return 0;

@@ -3,7 +3,7 @@ import GameShelfTheme
 import "ControllerShapes.js" as Shapes
 
 // The live controller test's drawing (b24, 2026-12-11): the controller as its kind (Controls' kinds: pro, xbox, playstation,
-// joycon-pair, joycon-left, joycon-right, gamepad = a generic one), as a line drawing seen from the front, every press
+// joycon-pair, joycon-left, joycon-right, the Switch 2's joycon2-pair, joycon2-left, joycon2-right, gamepad = a generic one), as a line drawing seen from the front, every press
 // filled red where that button sits, the sticks moving in their wells, the triggers (tabs above the bumpers) filling.
 // The outlines are our own tracings of line drawings we picked (ControllerShapes.js); no logos. `d` is
 // Controls::live(): buttons by the Switch's positions (A right, B bottom, X top, Y left), Up / Down / Left / Right,
@@ -245,6 +245,12 @@ Canvas {
         g.closePath()
         ink(g, pressed)
     }
+    // SL / SR of a Joy-Con used alone: rounded rectangles. The Switch 2's (two) are set into its solid rail, a little of each
+    // standing out of it; the first Joy-Con's sit on its straight edge
+    function edgeButtons(g, left, two) {
+        const x = two ? (left ? 269.8 : 316.7) : left ? 267.2 : 319.3
+        rr(g, x, 83, 12, 54, 2.4); ink(g, on(left ? "L" : "R"), body); rr(g, x, 237, 12, 54, 2.4); ink(g, on(left ? "R" : "L"), body)
+    }
     function joycons(g, which, single) {
         const sideName = n => single ? single[n] || n : n   // on its side the buttons are named by where they are now
         if (which & 1) {
@@ -257,7 +263,7 @@ Canvas {
                 ring(g, v[1], v[2], 11.5, on(n)); tri(g, v[1], v[2], v[3], v[4], 4, on(n))
             }
             rr(g, 223.5, 276.8, 17, 17, 2.5); ink(g, on(single ? "Home|Capture" : "Capture"))
-            if (single) { rr(g, 268, 94, 9, 34, 4.5); ink(g, on("L")); rr(g, 268, 248, 9, 35, 4.5); ink(g, on("R")) }   // SL, SR on the straight edge
+            if (single) edgeButtons(g, true, false)   // SL, SR on the straight edge
         }
         if (which & 2) {
             joyconBody(g, 332.5, 13.8, 118.9, 376.2, false)
@@ -270,22 +276,108 @@ Canvas {
             }
             stick(g, 388, 212.4, [26], 19.3, 0, single ? single.ax : d.rx || 0, single ? single.ay : d.ry || 0, on(single ? "LS|RS" : "RS"), 6)
             ring(g, 367.2, 285, 12.4, on(single ? "Home|Capture" : "Home"))
-            if (single) { rr(g, 321.5, 94, 9, 34, 4.5); ink(g, on("R")); rr(g, 321.5, 248, 9, 35, 4.5); ink(g, on("L")) }   // SR, SL on the straight edge
+            if (single) edgeButtons(g, false, false)   // SR, SL on the straight edge
+        }
+    }
+    // ---- the Switch 2's Joy-Cons (2026-12-30), measured from a front view of the pair: a rounder, taller-looking body with its rail
+    // (and the rail's four contacts) on the straight side, a larger stick with a second ring, larger buttons, Capture a square with a
+    // ring in it, and on the right one a bare plus, Home with a house and the square C button below it. Same box as the first Joy-Cons
+    function joycon2Body(g, x, y, w, h, left) {
+        const R = 62, r = 9
+        g.beginPath()
+        if (left) {
+            g.moveTo(x + R, y); g.lineTo(x + w - r, y); g.arcTo(x + w, y, x + w, y + r, r); g.lineTo(x + w, y + h - r)
+            g.arcTo(x + w, y + h, x + w - r, y + h, r); g.lineTo(x + R, y + h); g.arcTo(x, y + h, x, y + h - R, R)
+            g.lineTo(x, y + R); g.arcTo(x, y, x + R, y, R)
+        } else {
+            g.moveTo(x + r, y); g.lineTo(x + w - R, y); g.arcTo(x + w, y, x + w, y + R, R); g.lineTo(x + w, y + h - R)
+            g.arcTo(x + w, y + h, x + w - R, y + h, R); g.lineTo(x + r, y + h); g.arcTo(x, y + h, x, y + h - r, r)
+            g.lineTo(x, y + r); g.arcTo(x, y, x + r, y, r)
+        }
+        g.closePath()
+        ink(g, false, body)
+    }
+    readonly property color blue2: Theme.c("#2fb5ee")     // the left one's colour (the ring round its stick)
+    readonly property color red2: Theme.c("#f2603f")      // the right one's
+    function ring2(g, x, y, col) { circle(g, x, y, 31); g.lineWidth = lw * 1.25; g.strokeStyle = col; g.stroke() }
+    // the rail on the straight side: an outline with its four contacts; solid on a Joy-Con used alone (SL and SR are set into it)
+    function joycon2Rail(g, x, single) {
+        rr(g, x, 40, 11.5, 324, 2.4); ink(g, false, single ? line : null)
+        if (single || compact) return
+        g.fillStyle = line
+        for (let i = 0; i < 4; i++) g.fillRect(x + 3.6, 181 + i * 9.4, 4.3, 4.6)
+    }
+    function joycon2Shoulder(g, cx, cy, left, pressed) {
+        const R = 60, t = 12, run = 14
+        g.beginPath()
+        if (left) {
+            g.arc(cx, cy, R, Math.PI * 1.03, Math.PI * 1.5); g.lineTo(cx + run, cy - R); g.lineTo(cx + run, cy - R + t)
+            g.lineTo(cx, cy - R + t); g.arc(cx, cy, R - t, Math.PI * 1.5, Math.PI * 1.03, true)
+        } else {
+            g.moveTo(cx - run, cy - R); g.lineTo(cx, cy - R); g.arc(cx, cy, R, Math.PI * 1.5, Math.PI * 1.97)
+            g.arc(cx, cy, R - t, Math.PI * 1.97, Math.PI * 1.5, true); g.lineTo(cx - run, cy - R + t)
+        }
+        g.closePath()
+        ink(g, pressed)
+    }
+    function joycons2(g, which, single) {
+        const sideName = n => single ? single[n] || n : n
+        if (which & 1) {
+            joycon2Body(g, 148.6, 13.8, 117.4, 376.2, true)
+            joycon2Rail(g, 267.6, single)
+            if (!single) { joycon2Shoulder(g, 210.6, 75.8, true, on("L")); text(g, qsTr("Left"), 207.3, 345, 15, false) }
+            rr(g, 231, 56, 22, 6.4, 3.2); ink(g, on(single ? "+|-" : "-"))
+            stick(g, 208.8, 113.2, [31, 25.6], 19.6, 12, single ? single.ax : d.lx || 0, single ? single.ay : d.ly || 0, on(single ? "LS|RS" : "LS"), 6)
+            for (const v of [["Up", 208.8, 180.6, 0, -1], ["Left", 180.5, 208.4, -1, 0], ["Right", 237.1, 208.4, 1, 0], ["Down", 208.8, 236.2, 0, 1]]) {
+                const n = sideName(v[0])
+                ring(g, v[1], v[2], 13.2, on(n)); tri(g, v[1], v[2], v[3], v[4], 4.6, on(n))
+            }
+            const cap = on(single ? "Home|Capture" : "Capture")
+            rr(g, 212.6, 264.6, 19, 19, 3.2); ink(g, cap)
+            circle(g, 222.1, 274.1, 5.4); g.lineWidth = lw; g.strokeStyle = cap ? Theme.c("#ffffff") : line; g.stroke()
+            ring2(g, 208.8, 113.2, blue2)
+            if (single) edgeButtons(g, true, true)
+        }
+        if (which & 2) {
+            joycon2Body(g, 332.5, 13.8, 118.9, 376.2, false)
+            joycon2Rail(g, 319.4, single)
+            if (!single) { joycon2Shoulder(g, 389.4, 75.8, false, on("R")); text(g, qsTr("Right"), 391.9, 345, 15, false) }
+            const pl = on(single ? "+|-" : "+"), px = 352.5, py = 59.4, a = 8.2, b = 2.5   // a bare plus
+            g.beginPath()
+            g.moveTo(px - b, py - a); g.lineTo(px + b, py - a); g.lineTo(px + b, py - b); g.lineTo(px + a, py - b); g.lineTo(px + a, py + b)
+            g.lineTo(px + b, py + b); g.lineTo(px + b, py + a); g.lineTo(px - b, py + a); g.lineTo(px - b, py + b); g.lineTo(px - a, py + b)
+            g.lineTo(px - a, py - b); g.lineTo(px - b, py - b); g.closePath(); ink(g, pl)
+            for (const f of [["X", 388.3, 86.8], ["Y", 360, 113.9], ["A", 416.6, 113.9], ["B", 388.3, 141]]) {
+                const n = sideName(f[0])
+                ring(g, f[1], f[2], 13.2, on(n))
+                if (!single) text(g, f[0], f[1], f[2], 12, on(n))
+            }
+            stick(g, 388.3, 207.7, [31, 25.6], 19.6, 12, single ? single.ax : d.rx || 0, single ? single.ay : d.ry || 0, on(single ? "LS|RS" : "RS"), 6)
+            const hm = on(single ? "Home|Capture" : "Home")
+            ring(g, 363, 273, 11, hm)
+            g.beginPath(); g.moveTo(363, 267.4); g.lineTo(369, 272.6); g.lineTo(367.2, 272.6); g.lineTo(367.2, 278); g.lineTo(358.8, 278)
+            g.lineTo(358.8, 272.6); g.lineTo(357, 272.6); g.closePath()
+            g.fillStyle = hm ? Theme.c("#ffffff") : line; if (!compact) g.fill()
+            rr(g, 353.5, 301.8, 19, 19, 3.2); ink(g, on("C"))
+            text(g, "C", 363, 311.3, 11, on("C"))
+            ring2(g, 388.3, 207.7, red2)
+            if (single) edgeButtons(g, false, true)
         }
     }
     // one Joy-Con on its side: the pair's drawing turned so the rail is on top (the left one a quarter turn back, the right
     // one a quarter turn on), larger; its four buttons named by where they now sit, the stick's push turned back with it
-    function joyconSide(g, left) {
+    function joyconSide(g, left, two) {
+        const draw = two ? joycons2 : joycons
         const ax = d.lx || d.rx || 0, ay = d.ly || d.ry || 0
-        text(g, left ? qsTr("Left Joy-Con") : qsTr("Right Joy-Con"), 300, 345, 16, false)
-        text(g, "SL", left ? 175 : 213, 88, 12, false); text(g, "SR", left ? 387 : 425, 88, 12, false)   // over the edge buttons
+        text(g, two ? (left ? qsTr("Left Joy-Con 2") : qsTr("Right Joy-Con 2")) : left ? qsTr("Left Joy-Con") : qsTr("Right Joy-Con"), 300, 345, 16, false)
+        text(g, "SL", left ? 175 : 213, 82, 12, false); text(g, "SR", left ? 387 : 425, 82, 12, false)   // over the edge buttons
         g.translate(300, 200); g.scale(1.38, 1.38)
         if (left) {
             g.rotate(-Math.PI / 2); g.translate(-207.3, -201.9)
-            joycons(g, 1, {Up: "Y", Right: "X", Down: "A", Left: "B", ax: -ay, ay: ax})
+            draw(g, 1, {Up: "Y", Right: "X", Down: "A", Left: "B", ax: -ay, ay: ax})
         } else {
             g.rotate(Math.PI / 2); g.translate(-391.9, -201.9)
-            joycons(g, 2, {X: "A", A: "B", B: "Y", Y: "X", ax: ay, ay: -ax})
+            draw(g, 2, {X: "A", A: "B", B: "Y", Y: "X", ax: ay, ay: -ax})
         }
     }
 
@@ -297,11 +389,12 @@ Canvas {
         g.scale(sc, sc)
         g.lineJoin = "round"
         lw = compact ? 1.5 / sc : 2.2   // compact: 1.5 pixels whatever the size
-        if (kind === "joycon-left" || kind === "joycon-right") { if (compact) lw /= 1.38; joyconSide(g, kind === "joycon-left"); return }
+        const two = kind.startsWith("joycon2-")   // the Switch 2's
+        if (kind.endsWith("-left") || kind.endsWith("-right")) { if (compact) lw /= 1.38; joyconSide(g, kind.endsWith("-left"), two); return }
         if (!compact) { g.translate(36, 48); g.scale(0.88, 0.88) }   // the controller below, the trigger tabs above it
-        if (kind === "joycon-pair") {
+        if (kind === "joycon-pair" || kind === "joycon2-pair") {
             trigger(g, 150, -46, 80, 36, d.lt || 0, "ZL"); trigger(g, 370, -46, 80, 36, d.rt || 0, "ZR")
-            joycons(g, 3, null)
+            if (two) joycons2(g, 3, null); else joycons(g, 3, null)
         }
         else if (kind === "pro") drawPro(g)
         else if (kind === "xbox") drawXbox(g)

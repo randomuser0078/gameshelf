@@ -30,6 +30,7 @@ PanelFrame {
               : phase === "installing" ? qsTr("Your system is asking for your password, then %1 installs the packages. This can take a few minutes.").arg(managerName)
               : ""
     maxWidth: 820
+    icon: "bolt"
 
     onVisibleChanged: if (visible) { picked = ({}); refused = ""; if (!backend.installing) backend.clearInstallResult() }
 
@@ -64,12 +65,12 @@ PanelFrame {
                     width: parent.width; wrapMode: Text.WordWrap; textFormat: Text.StyledText
                     text: "<b>" + row.modelData.title + "</b>&nbsp;&nbsp;<font color=\"" + Theme.hex("#8a8a92") + "\">"
                           + (row.modelData.state === "missing" ? qsTr("needed") : qsTr("nice to have")) + "</font>"
-                    color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16
+                    color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(16)
                 }
                 Text {
                     width: parent.width; wrapMode: Text.WordWrap
                     text: qsTr("Packages: %1").arg(row.modelData.packages.join(", "))
-                    color: Theme.c("#9a9aa2"); font.family: "Noto Sans"; font.pixelSize: 14
+                    color: Theme.c("#9a9aa2"); font.family: Theme.family; font.pixelSize: Theme.px(14)
                 }
             }
             MouseArea {
@@ -95,7 +96,7 @@ PanelFrame {
             readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
             text: dlg.chosen.length ? (dlg.inst.display || "") + " " + dlg.chosen.join(" ") : qsTr("(nothing ticked)")
             color: dlg.chosen.length ? Theme.c("#ececee") : Theme.c("#6e6e76")
-            selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.c("white")
+            selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.written
             font.family: "JetBrains Mono, DejaVu Sans Mono, monospace"; font.pixelSize: 14
         }
     }
@@ -106,7 +107,7 @@ PanelFrame {
         visible: dlg.phase === "installing"
         spacing: 14
         SetupMark { state_: "checking"; anchors.verticalCenter: parent.verticalCenter }
-        Text { text: qsTr("Installing %1…").arg(dlg.chosen.join(", ")); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16
+        Text { text: qsTr("Installing %1…").arg(dlg.chosen.join(", ")); color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(16)
                anchors.verticalCenter: parent.verticalCenter }
     }
 
@@ -120,7 +121,7 @@ PanelFrame {
         visible: dlg.phase === "done" && backend.installResult.ok === true
         width: parent ? parent.width : 0; wrapMode: Text.WordWrap
         text: backend.checkingSetup ? qsTr("Checking this PC again…") : qsTr("This PC was checked again: the list behind this window is up to date.")
-        color: Theme.c("#9a9aa2"); font.family: "Noto Sans"; font.pixelSize: 14
+        color: Theme.c("#9a9aa2"); font.family: Theme.family; font.pixelSize: Theme.px(14)
     }
     PanelHeading {
         visible: dlg.phase === "done" && (backend.installResult.output || "") !== ""
@@ -143,7 +144,7 @@ PanelFrame {
                 width: outFlick.width
                 readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
                 text: (backend.installResult.output || "").trim()
-                color: Theme.c("#b5b5bb"); selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.c("white")
+                color: Theme.c("#b5b5bb"); selectionColor: Theme.c("#dc1f26"); selectedTextColor: Theme.written
                 font.family: "JetBrains Mono, DejaVu Sans Mono, monospace"; font.pixelSize: 12
             }
         }
@@ -164,7 +165,7 @@ PanelFrame {
         Text {
             visible: dlg.phase === "installing"
             text: qsTr("Keep Game Shelf open until it finishes.")
-            color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 14
+            color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(14)
         }
     ]
 }

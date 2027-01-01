@@ -18,7 +18,7 @@ Rectangle {
                   : (m.pressed ? Theme.c("#2c2c31") : m.containsMouse && enabled_ ? Theme.c("#232327") : Theme.c("#1b1b1e"))
     border.color: strong ? "transparent" : (m.containsMouse && enabled_ ? Theme.c("#3e3e45") : Theme.c("#2e2e33")); border.width: 1
     Behavior on color { ColorAnimation { duration: 110 } }
-    Text { id: t; anchors.centerIn: parent; text: b.label; color: b.strong ? Theme.c("white") : Theme.c("#e4e4e7")
-           font.family: "Noto Sans"; font.pixelSize: 14; font.weight: Font.DemiBold }
+    Text { id: t; anchors.centerIn: parent; text: b.label; color: b.strong ? Theme.written : Theme.c("#e4e4e7")
+           font.family: Theme.family; font.pixelSize: Theme.px(14); font.weight: Theme.wt(Font.DemiBold) }
     MouseArea { id: m; anchors.fill: parent; hoverEnabled: true; enabled: b.enabled_; cursorShape: Qt.PointingHandCursor; onClicked: b.clicked() }
 }

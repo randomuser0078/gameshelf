@@ -67,6 +67,9 @@ class Backend : public QObject {
     // b18 Options > Storage: tools/storage.py json ({games: [{title, exe, parts: {game, graphics, saves, older, pictures, logs, other},
     // total, cleanable}], total, cleanable}) + {known, measuring, cleaning (the title being cleaned, ""), message, failed}
     Q_PROPERTY(QVariantMap storage READ storage NOTIFY storageChanged)
+    // Help > About's update (tools/selfupdate.py): {state: "" | unsupported | latest | available | downloading | checking | ready | swapped | error,
+    // busy, current, latest, message, done, total, old, page}. Nothing is asked of the network until checkUpdate()
+    Q_PROPERTY(QVariantMap update READ update NOTIFY updateChanged)
     // Each game's own display mode, by shelf index: "" (the shelf's), "docked" or "handheld"
     Q_PROPERTY(QVariantList gameModes READ gameModes NOTIFY optionsChanged)
     // a26: the mode a game must run in, by shelf index: "" (any), "docked" or "handheld". From SWR_DOCKED in <Name>.env beside the
@@ -79,6 +82,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList arts READ arts NOTIFY artsChanged)
     // The Controls panel: {layout, pad: [{action, physical}], keys: [{action, keys: [{name, label}]}], padCustom, keysCustom}
     Q_PROPERTY(QVariantMap controlMap READ controlMap NOTIFY optionsChanged)
+    // the Switch 2 Joy-Cons that have connected here, for Add controller: {address, name, kind, connected, busy} (joy2/joy2_shelf.h j2s_row)
+    Q_PROPERTY(QVariantList joy2Pads READ joy2Pads NOTIFY joy2PadsChanged)
 
 public:
     explicit Backend(const QString &dataDirectory, QObject *parent = nullptr);
@@ -137,6 +142,9 @@ public:
     Q_INVOKABLE void refreshStats();
     // b16: the installed runtime's id (the first 8 of its md5, as the checks and reports name it), for Help's version line
     Q_INVOKABLE QString runtimeId() const;
+    Q_INVOKABLE void checkUpdate();    // asks the release page whether a newer version is out
+    Q_INVOKABLE void getUpdate();      // downloads it, checks it against its release and tries it; changes nothing yet
+    Q_INVOKABLE void finishUpdate();   // puts it in this release's place (the old one is kept beside it) and starts Game Shelf again
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void startAgain();   // the crashed game, once more
     Q_INVOKABLE void clearCrash();
@@ -241,8 +249,10 @@ public:
 
 signals:
     void gamesChanged();
+    void joy2PadsChanged();
     void optionsChanged();
     void storageChanged();
+    void updateChanged();
     void foldersChanged();
     void shelfMoveChanged();
     void scanChanged();
@@ -274,6 +284,9 @@ public:
     // Copy diagnostics: tools/report.py --diagnostics for that run (scrubbed of home, user and host names), onto the clipboard
     static QString crashKind(const QString &fatal, bool gpuLost, int code, bool watchdog);
     static QString crashAdvice(const QString &kind);
+    QVariantList joy2Pads() const { return m_joy2Pads; }
+    Q_INVOKABLE void forgetJoy2(const QString &address);   // off the list (its pairing is in the Joy-Con: it is back when it connects again)
+    Q_INVOKABLE void joy2Refresh();
     Q_INVOKABLE QString copyDiagnostics();   // "" = copied, else why not
     QString launcherPath(int index) const;   // "" when the id can't be a file name
 
@@ -301,6 +314,7 @@ private:
     void finish(const QString &error = {});
     void setState(bool busy, bool playing, const QString &status);
     void reloadLibrary();
+    void joy2Start();
     void pollAdd();
     QString addStatusPath() const;
 
@@ -337,8 +351,14 @@ private:
     QPointer<QProcess> m_setupCheck;
     QPointer<QProcess> m_gpuQuery;
     QVariantMap storage() const;
+    QVariantMap update() const { return m_update; }
+    void runUpdate(const QString &step);
     void cleanNext();
     QPointer<QProcess> m_storageQuery, m_storageClean;
+    QPointer<QProcess> m_updateJob;
+    QVariantMap m_update;
+    QString m_updateStep;
+    bool m_updateAnswered = false;   // this step's tool printed at least one line
     QVariantMap m_storage;               // storage.py json, empty until it answered once
     QStringList m_cleanQueue;            // exes still to clean
     QString m_cleaning, m_storageMessage, m_uninstalling;
@@ -360,6 +380,8 @@ private:
     void scanNext();
     QVariantMap m_installResult;
     QTimer m_addPoll;
+    QTimer m_joy2Poll;
+    QVariantList m_joy2Pads;
     bool m_rootPending = false;
     QString m_rootChoice, m_rootMissing, m_rootNote;
     QVariantMap m_shelfMove;

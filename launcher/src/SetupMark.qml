@@ -6,7 +6,7 @@ import GameShelfTheme
 Rectangle {
     id: m
     property string state_: "checking"   // ok | missing | warn | info | checking
-    readonly property color tone: state_ === "ok" ? Theme.c("#3ccf7a") : state_ === "missing" ? Theme.c("#ff4d58")
+    readonly property color tone: state_ === "ok" ? Theme.c("#3ccf7a") : state_ === "missing" ? Theme.warn("#ff4d58")
                                 : state_ === "warn" ? Theme.c("#f0b429") : Theme.c("#6e6e76")
     width: 24; height: 24; radius: 12
     color: Qt.rgba(tone.r, tone.g, tone.b, state_ === "checking" ? 0.0 : 0.16)

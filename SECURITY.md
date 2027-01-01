@@ -12,7 +12,22 @@ event loop wakes itself through two local sockets). Everything else is refused:
 - IPv4 only; no name lookups.
 
 Enforced in the runtime, `runtime/svc_core.c` (`sk_addr_in`, used by every bind, connect and sendto). `SWR_SOCKETS=0` refuses
-every socket. Game Shelf itself has no network code; nothing is downloaded on a player's PC.
+every socket.
+
+## Game Shelf's own update
+
+Game Shelf reaches the network in one place only, and only when you press the button: **Help → About → Check for updates**
+(`tools/selfupdate.py`). Nothing is checked or downloaded by itself.
+
+- The check reads the latest release's description from `api.github.com`; nothing about you, your games or your PC is sent.
+- **Update** downloads that release's file over https, from this project's release page only. It must match the release's
+  `SHA256SUMS`, must be the version the page named and must start before anything is replaced. This guards against a
+  broken or swapped download; it cannot guard against a release that was itself published by someone who took over the
+  project's account.
+- The version you had is kept beside the new one as `<name>.old-<version>`; rename it back to undo. Your Game Shelf folder
+  (games, saves, settings) is not touched.
+
+Apart from this, nothing is downloaded on a player's PC.
 
 ## Nothing runs as root, with one exception you start yourself
 

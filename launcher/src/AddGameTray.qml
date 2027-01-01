@@ -94,7 +94,7 @@ Item {
             id: t
             anchors.centerIn: parent
             text: b.label
-            color: b.primary ? Theme.c("white") : Theme.c("#5c4f40")
+            color: b.primary ? Theme.written : Theme.c("#5c4f40")
             font.family: "Noto Sans"; font.pixelSize: 22; font.weight: Font.Black; font.letterSpacing: 1
         }
         MouseArea { id: m; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: b.clicked() }

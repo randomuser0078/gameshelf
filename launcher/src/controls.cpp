@@ -21,6 +21,7 @@
 #include <QTimer>
 
 #include <SDL2/SDL.h>
+#include "joy2/joy2_sdl.h"   // Switch 2 Joy-Cons as one more controller: the SDL calls below go through it
 #include <xkbcommon/xkbcommon.h>
 
 namespace {
@@ -225,6 +226,7 @@ void Controls::setJoyconsCombined(bool on) {
     if (on == m_joyconsCombined)
         return;
     m_joyconsCombined = on;
+    j2s_split(!on);   // the Switch 2's (joy2/joy2_shelf.c)
     if (m_sdl != 1)
         return;   // set when SDL starts
     // the halves sit together where the Joy-Cons were (a remembered order could put them at Player 1 and Player 4: 12-11)
@@ -250,11 +252,37 @@ QString Controls::deviceId(const QByteArray &guid16, const QString &serial) {
     return QString::fromLatin1(id.left(71));
 }
 
+// two seat ids of Switch 2 Joy-Cons (GUID "...6a32<kind>00", then "-<left serial>.<right serial>" or one of them) with a Joy-Con in common
+static bool sharesJoycon2(const QString &a, const QString &b) {
+    if (a.mid(24, 4) != "6a32" || b.mid(24, 4) != "6a32")
+        return false;
+    const QStringList sa = a.mid(33).split('.', Qt::SkipEmptyParts), sb = b.mid(33).split('.', Qt::SkipEmptyParts);
+    return std::any_of(sa.begin(), sa.end(), [&](const QString &s) { return sb.contains(s); });
+}
+// A Joy-Con 2 has one place in the order, on its own or in its pair, never both (2026-12-30: "right | pair | left" made the left one
+// Player 3 with nobody as Player 2): with pairs on, a pair remembered takes its halves out; separated, two halves remembered take their
+// pair out. The seats after one taken out move up
+static QStringList oneSeatPerJoycon2(QStringList ids, bool combined) {
+    const auto isPair = [](const QString &id) { return id.mid(33).contains('.'); };
+    QStringList out;
+    for (const QString &id : ids) {
+        int others = 0;
+        for (const QString &o : ids)
+            others += o != id && isPair(o) != isPair(id) && sharesJoycon2(o, id);
+        if (combined ? !isPair(id) && others : isPair(id) && others == 2)
+            continue;
+        out << id;
+    }
+    while (out.size() < ids.size())
+        out << QString();
+    return out;
+}
+
 void Controls::setSeatIds(const QString &ids) {
     QStringList l = ids.split('|');
     while (l.size() < 4)
         l << QString();
-    l = l.mid(0, 4);
+    l = oneSeatPerJoycon2(l.mid(0, 4), m_joyconsCombined);
     if (l == m_seatIds)
         return;
     m_seatIds = l;
@@ -276,6 +304,7 @@ bool Controls::swapSeats(int a, int b) {
     std::swap(inst[a], inst[b]);
     if (inst[0] < 0 && (inst[1] >= 0 || inst[2] >= 0 || inst[3] >= 0))
         return false;
+    m_regroupSeat = -1;   // the player's own order from here on, also just after Separate / Combine
     std::swap(m_seatInst[a], m_seatInst[b]);
     std::swap(m_seatIds[a], m_seatIds[b]);
     updateSeats();
@@ -317,6 +346,13 @@ void Controls::updateSeats() {
         p.motion = SDL_GameControllerHasSensor(c, SDL_SENSOR_GYRO) && SDL_GameControllerHasSensor(c, SDL_SENSOR_ACCEL);
         switch (SDL_GameControllerGetType(c)) {
         case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: p.kind = "pro"; break;
+        default: break;
+        }
+        if (j2x_is(c)) {   // the Switch 2's Joy-Cons (joy2/joy2_shelf.c): their own drawing; BlueZ holds no device of theirs to drop
+            const int k = j2s_kind(j2x_which(c));
+            p.kind = k == 'L' ? "joycon2-left" : k == 'R' ? "joycon2-right" : "joycon2-pair";
+            p.address.clear();
+        } else switch (SDL_GameControllerGetType(c)) {
         case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: p.kind = "joycon-left"; break;
         case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: p.kind = "joycon-right"; break;
         case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: p.kind = "joycon-pair"; break;
@@ -405,7 +441,7 @@ void Controls::updateSeats() {
         for (const Pad &p : here) {
             if (seated(p) || !p.kind.startsWith("joycon"))
                 continue;
-            int want = m_regroupSeat + (p.kind == "joycon-right" ? 1 : 0);
+            int want = m_regroupSeat + (p.kind.endsWith("-right") ? 1 : 0);
             if (want > 3 || m_seatInst[want] >= 0)
                 for (want = 0; want < 4 && m_seatInst[want] >= 0; want++) {}
             if (want < 4) {
@@ -415,11 +451,27 @@ void Controls::updateSeats() {
                 learned = true;
             }
         }
+    // a Switch 2 pair that one Joy-Con came to first keeps its seat but has a new id once the other is here (joy2/joy2_sdl.h): the seat
+    // remembers what the game will see
+    for (const Pad &p : here)
+        for (int s = 0; s < 4; s++)
+            if (p.kind.startsWith("joycon2") && m_seatInst[s] == p.inst && m_seatIds[s] != p.id)
+                take(p, s);
     for (const Pad &p : here) {   // remembered seats first
         if (seated(p) || p.id.isEmpty())
             continue;
         for (int s = 0; s < 4; s++)
             if (m_seatInst[s] < 0 && m_seatIds[s] == p.id) {
+                take(p, s);
+                break;
+            }
+    }
+    // a Switch 2 Joy-Con whose own id is not remembered takes the seat remembered for a pair it is half of (or the pair, a half's seat)
+    for (const Pad &p : here) {
+        if (seated(p) || !p.kind.startsWith("joycon2"))
+            continue;
+        for (int s = 0; s < 4; s++)
+            if (m_seatInst[s] < 0 && sharesJoycon2(m_seatIds[s], p.id)) {
                 take(p, s);
                 break;
             }

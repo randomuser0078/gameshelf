@@ -338,6 +338,14 @@ static void zero_log(const float* samples, unsigned frames) {
     }
   }
 }
+static int limit_old(void) {
+  static int old = -1;
+  if(old < 0) {
+    const char* e = getenv("SWR_AUDIO_LIMIT_OLD");
+    old = e && *e == '1';
+  }
+  return old;
+}
 static void host_write(const float* samples, unsigned frames) {
   if(!frames || frames > SWR_AUDIO_FRAMES) return;
   zero_log(samples, frames);
@@ -379,7 +387,17 @@ static void host_write(const float* samples, unsigned frames) {
   }
   i16 dst[SWR_AUDIO_FRAMES * 2];
 #endif
-  host_gain = swr_audio_gain(samples, frames, host_gain);
+  float limit[SWR_AUDIO_FRAMES];
+  if(limit_old()) {
+    host_gain = swr_audio_gain(samples, frames, host_gain);
+    for(unsigned i = 0; i < frames; i++) limit[i] = host_gain;
+  } else {
+    static SwrLimiter lim;
+    static unsigned said;
+    float before = lim.gain > 0 ? lim.gain : 1.f;
+    swr_audio_limit(&lim, samples, frames, limit);
+    if(lim.gain < .9f && before >= .9f && said++ < 40) LOG("audio: the mix is over full scale, turned down to %.2f for a moment\n", lim.gain);
+  }
   /* the player's volume (pause menu, b23), eased over the packet so a change never clicks */
   extern float swr_ovl_audio_gain(void);
   static float vol_now = -1;
@@ -387,7 +405,7 @@ static void host_write(const float* samples, unsigned frames) {
   vol_now = vol_to;
   for(unsigned i = 0; i < frames * 2; i++) {
     float vol = vol_from + (vol_to - vol_from) * (float)(i >> 1) / (float)frames;
-    float x = samples[i] * host_gain * vol;
+    float x = samples[i] * limit[i >> 1] * vol;
     if(!isfinite(x)) x = 0;
     if(x > 1) x = 1;
     if(x < -1) x = -1;
@@ -439,7 +457,8 @@ static void audio_output_worker(void* unused) {
         swr_aq_render(&a->q, part, SWR_AUDIO_FRAMES, g_opt_audio_slowdown);
         for(unsigned j = 0; j < SWR_AUDIO_FRAMES * 2; j++) pcm[j] += part[j];
       }
-      for(unsigned j = 0; j < SWR_AUDIO_FRAMES * 2; j++) pcm[j] = pcm[j] < -1 ? -1 : pcm[j] > 1 ? 1 : pcm[j];
+      if(limit_old()) /* the limiter needs to see how far over the peaks are: cut off here, it could not turn them down */
+        for(unsigned j = 0; j < SWR_AUDIO_FRAMES * 2; j++) pcm[j] = pcm[j] < -1 ? -1 : pcm[j] > 1 ? 1 : pcm[j];
     }
     pm_unlock(&queue_lock);
     host_write(pcm, SWR_AUDIO_FRAMES);

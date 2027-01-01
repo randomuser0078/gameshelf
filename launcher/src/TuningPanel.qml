@@ -12,9 +12,11 @@ PanelFrame {
     readonly property bool forGame: gameIndex >= 0 && gameIndex < backend.games.length
     readonly property string gameTitle: forGame ? backend.games[gameIndex].title : ""
     title: forGame ? qsTr("Controller tuning for %1").arg(gameTitle) : qsTr("Controller tuning")
+    menuName: qsTr("Controller tuning"); menuHead: forGame ? shortTitle(gameTitle) : "Game Shelf"
     subtitle: forGame ? qsTr("Changes here are for %1 only. Each controller keeps its own settings.").arg(gameTitle)
                       : qsTr("Each controller keeps its own settings, in every game. They apply the next time a game starts; the pause menu changes them while you play.")
     maxWidth: 1060
+    icon: "stick"
 
     // the seats with a controller: [{seat, name, id, motion, kind}]
     readonly property var connected: {
@@ -76,7 +78,7 @@ PanelFrame {
         color: Theme.c("#19191c"); border.color: Theme.c("#26262a"); border.width: 1
         Text { anchors.centerIn: parent; width: parent.width - 40; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
                text: qsTr("No controller connected. Turn one on or plug it in, and it shows up here.")
-               color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 15 }
+               color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(15) }
     }
 
     // which controller
@@ -166,8 +168,8 @@ PanelFrame {
         Column {
             x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width - valueRow.width - 40
             spacing: 2
-            Text { text: st.label; color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold }
-            Text { visible: st.detail !== ""; width: parent.width; text: st.detail; elide: Text.ElideRight; color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 13 }
+            Text { text: st.label; color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(16); font.weight: Theme.wt(Font.DemiBold) }
+            Text { visible: st.detail !== ""; width: parent.width; text: st.detail; elide: Text.ElideRight; color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(13) }
         }
         Row {
             id: valueRow
@@ -175,7 +177,7 @@ PanelFrame {
             spacing: 6
             Arrow { glyph: "‹"; onClicked: st.step(-1) }
             Text { width: 150; horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter
-                   text: st.value; color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 15 }
+                   text: st.value; color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(15) }
             Arrow { glyph: "›"; onClicked: st.step(1) }
         }
     }
@@ -186,7 +188,7 @@ PanelFrame {
         width: 34; height: 34; radius: 8
         color: am.pressed ? Theme.c("#2c2c31") : am.containsMouse ? Theme.c("#2a2a30") : Theme.c("#202024")
         border.color: am.containsMouse ? Theme.c("#dc1f26") : Theme.c("#2e2e33"); border.width: 1
-        Text { anchors.centerIn: parent; text: ar.glyph; color: Theme.c("#ff5a63"); font.family: "Noto Sans"; font.pixelSize: 20; font.weight: Font.Bold }
+        Text { anchors.centerIn: parent; text: ar.glyph; color: Theme.c("#ff5a63"); font.family: Theme.family; font.pixelSize: Theme.px(20); font.weight: Theme.wt(Font.Bold) }
         MouseArea { id: am; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: ar.clicked() }
     }
 
@@ -204,9 +206,9 @@ PanelFrame {
                 width: parent.width - endBtn.width - 20
                 spacing: 4
                 Text { text: qsTr("Live test: %1").arg(panel.pad ? panel.pad.name : ""); color: Theme.c("#ececee"); elide: Text.ElideRight; width: parent.width
-                       font.family: "Noto Sans"; font.pixelSize: 26; font.weight: Font.Bold }
+                       font.family: Theme.family; font.pixelSize: Theme.px(26); font.weight: Theme.wt(Font.Bold) }
                 Text { text: qsTr("Press buttons and move the sticks: they light up on the controller and in the boxes below. Nothing else happens while the test runs.")
-                       width: parent.width; wrapMode: Text.WordWrap; color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 14 }
+                       width: parent.width; wrapMode: Text.WordWrap; color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(14) }
             }
             PanelButton { id: endBtn; anchors.right: parent.right; label: qsTr("End live test"); onClicked: panel.testing = false }
         }
@@ -223,7 +225,7 @@ PanelFrame {
                 width: 170
                 spacing: 10
                 anchors.verticalCenter: parent.verticalCenter
-                Text { text: qsTr("With this tuning"); color: Theme.c("#b4b4bb"); font.family: "Noto Sans"; font.pixelSize: 14; font.weight: Font.DemiBold }
+                Text { text: qsTr("With this tuning"); color: Theme.c("#b4b4bb"); font.family: Theme.family; font.pixelSize: Theme.px(14); font.weight: Theme.wt(Font.DemiBold) }
                 Stick { k: 0; sx: lt.d.lx || 0; sy: lt.d.ly || 0; name: qsTr("Left stick") }
                 Stick { k: 1; sx: lt.d.rx || 0; sy: lt.d.ry || 0; name: qsTr("Right stick") }
             }
@@ -234,12 +236,12 @@ PanelFrame {
             spacing: 8
             Repeater {
                 readonly property string kind: panel.pad ? panel.pad.kind || "gamepad" : "gamepad"
-                readonly property bool nintendo: kind === "pro" || kind === "joycon-pair"
+                readonly property bool nintendo: kind === "pro" || kind === "joycon-pair" || kind === "joycon2-pair"
                 // [shown, live()'s names (any of them lights it)]
-                model: kind === "joycon-left" || kind === "joycon-right"
+                model: kind.endsWith("-left") || kind.endsWith("-right")
                        // one Joy-Con on its side: a stick, four buttons, SL / SR on the rail, its + or - and its Home or Capture
                        ? [["North", "X"], ["East", "A"], ["South", "B"], ["West", "Y"], ["SL", "L"], ["SR", "R"], ["Stick", "LS|RS"],
-                          [kind === "joycon-left" ? "-" : "+", "+|-"], [kind === "joycon-left" ? "Capture" : "Home", "Home|Capture"]]
+                          [kind.endsWith("-left") ? "-" : "+", "+|-"], [kind.endsWith("-left") ? "Capture" : "Home", "Home|Capture"]]
                        : [["North", "X"], ["East", "A"], ["South", "B"], ["West", "Y"], ["Up", "Up"], ["Down", "Down"], ["Left", "Left"], ["Right", "Right"],
                           ["L", "L"], ["R", "R"], ["ZL", "ZL"], ["ZR", "ZR"], ["LS", "LS"], ["RS", "RS"], ["+", "+"], ["-", "-"], ["Home", "Home"]]
                          .concat(nintendo ? [["Capture", "Capture"]] : [])
@@ -250,8 +252,8 @@ PanelFrame {
                     readonly property bool lit: modelData[1].split("|").some(n => (lt.d.buttons || []).indexOf(n) >= 0)
                     width: Math.max(44, bt.implicitWidth + 22); height: 32; radius: 8
                     color: lit ? Theme.c("#dc1f26") : Theme.c("#17171a"); border.color: lit ? "transparent" : Theme.c("#2e2e33"); border.width: 1
-                    Text { id: bt; anchors.centerIn: parent; text: qsTr(parent.modelData[0]); color: parent.lit ? Theme.c("white") : Theme.c("#8a8a92")
-                           font.family: "Noto Sans"; font.pixelSize: 14; font.weight: Font.Bold }
+                    Text { id: bt; anchors.centerIn: parent; text: qsTr(parent.modelData[0]); color: parent.lit ? Theme.written : Theme.c("#8a8a92")
+                           font.family: Theme.family; font.pixelSize: Theme.px(14); font.weight: Theme.wt(Font.Bold) }
                 }
             }
         }
@@ -290,7 +292,7 @@ PanelFrame {
                 }
             }
             Text { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Hold South to end live test"); color: Theme.c("#b4b4bb")
-                   font.family: "Noto Sans"; font.pixelSize: 15 }
+                   font.family: Theme.family; font.pixelSize: Theme.px(15) }
         }
     }
     component Stick: Item {
@@ -335,6 +337,6 @@ PanelFrame {
                     x: sk.rad + sk.rad * sk.sx / 32767 - 6; y: sk.rad + sk.rad * sk.sy / 32767 - 6 }
         Rectangle { width: 14; height: 14; radius: 7; color: Theme.c("#ff2a37"); border.color: Theme.c("#0b0b0c"); border.width: 2
                     x: sk.rad + sk.rad * sk.out[0] / 32767 - 7; y: sk.rad - sk.rad * sk.out[1] / 32767 - 7 }
-        Text { anchors.horizontalCenter: parent.horizontalCenter; y: sk.rad * 2 + 6; text: sk.name; color: Theme.c("#8a8a92"); font.family: "Noto Sans"; font.pixelSize: 13 }
+        Text { anchors.horizontalCenter: parent.horizontalCenter; y: sk.rad * 2 + 6; text: sk.name; color: Theme.c("#8a8a92"); font.family: Theme.family; font.pixelSize: Theme.px(13) }
     }
 }

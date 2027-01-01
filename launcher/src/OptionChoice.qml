@@ -11,6 +11,8 @@ Rectangle {
     property bool chosen: false
     property bool available: true
     signal picked()
+    // Classic: a choice with no line of explanation stands in the middle of its card, not at the top of an empty one
+    readonly property bool lone: Theme.skin === "" && detail === ""
 
     width: parent ? parent.width : 0
     height: col.implicitHeight + 30
@@ -24,7 +26,7 @@ Rectangle {
 
     Rectangle {   // the radio mark
         id: dot
-        x: 18; y: 17
+        x: 18; y: c.lone ? (c.height - height) / 2 : 17
         width: 20; height: 20; radius: 10
         color: "transparent"
         border.color: c.chosen ? Theme.c("#dc1f26") : Theme.c("#55555c"); border.width: 2
@@ -33,22 +35,23 @@ Rectangle {
     Column {
         id: col
         anchors.left: dot.right; anchors.leftMargin: 14; anchors.right: parent.right; anchors.rightMargin: 18
-        y: 15
+        y: c.lone ? (c.height - nameRow.height) / 2 : 15
         spacing: 4
         Row {
+            id: nameRow
             spacing: 10
-            Text { text: c.label; color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 17; font.weight: Font.DemiBold }
+            Text { text: c.label; color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(17); font.weight: Theme.wt(Font.DemiBold) }
             Rectangle {
                 visible: c.badge !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 width: badgeText.implicitWidth + 14; height: 20; radius: 10
                 color: Theme.c("#26262a")
                 Text { id: badgeText; anchors.centerIn: parent; text: c.badge; color: Theme.c("#a8a8b0")
-                       font.family: "Noto Sans"; font.pixelSize: 12; font.weight: Font.Bold }
+                       font.family: Theme.family; font.pixelSize: Theme.px(12); font.weight: Theme.wt(Font.Bold) }
             }
         }
         Text { width: parent.width; text: c.detail; wrapMode: Text.WordWrap; color: Theme.c("#9a9aa2")
-               font.family: "Noto Sans"; font.pixelSize: 14; lineHeight: 1.2 }
+               font.family: Theme.family; font.pixelSize: Theme.px(14); lineHeight: 1.2 }
     }
     MouseArea { id: m; anchors.fill: parent; hoverEnabled: true; enabled: c.available
                 cursorShape: c.available ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: c.picked() }

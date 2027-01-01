@@ -3,6 +3,7 @@ import GameShelfTheme
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
+import QtQuick.Effects
 import QtQuick.Window
 
 import "generated/layout.js" as Layout
@@ -50,6 +51,19 @@ ApplicationWindow {
     property int artIndex: -1     // the game whose Pictures panel is open
     property bool setupVisible: false   // This PC (SetupPanel): from Help, or the notice when something the games need is gone
     property bool installVisible: false // Install what's missing (InstallDialog): only ever opened by the person
+    // the looks (2026-12-31, Options > Settings > Look): Classic is the shelf below; the others take its place (LookBase.qml) while there
+    // are games on it. lookGame: the game chosen there; Add a game and About open as panels of their own
+    readonly property string look: backend.options.look || "classic"
+    readonly property bool swapping: lookSwap.running   // from one look to the next
+    readonly property bool themed: look !== "classic" && !welcoming
+    property int lookGame: -1
+    readonly property real padBarW: controllerBar.width
+    property bool addVisible: false
+    property int aboutIndex: -1
+    property alias prepAll: stage.prepAll
+    readonly property int currentGame: selectedIndex >= 0 ? selectedIndex : themed ? lookGame : -1
+    onThemedChanged: if (themed) { if (selectedIndex === count && count > 0) addVisible = true; selectedIndex = -1; hoverIndex = -1 }
+                     else { addVisible = false; aboutIndex = -1 }
     property bool exitVisible: false    // Exit Game Shelf? (Esc or the controller's B on the bare shelf)
     // the games folder is the person's choice (2026-12-02): the picker, and what happened after a pick ("" = nothing to say)
     property string folderNote: ""
@@ -101,7 +115,7 @@ ApplicationWindow {
         }
     }
     Timer { id: folderNoteClear; interval: 9000; onTriggered: if (!win.folderNoteFailed) win.folderNote = "" }
-    readonly property bool panelOpen: helpVisible || optionsVisible || controlsVisible || pairVisible || playersVisible || tuneVisible || langVisible || setupVisible || installVisible || exitVisible || savesIndex >= 0 || artIndex >= 0
+    readonly property bool panelOpen: helpVisible || optionsVisible || controlsVisible || pairVisible || playersVisible || tuneVisible || langVisible || setupVisible || installVisible || exitVisible || addVisible || aboutIndex >= 0 || savesIndex >= 0 || artIndex >= 0
     // something missing that the system's package manager can install, and a way to ask for the password (setup_check)
     readonly property bool canInstall: !!(backend.setup.installer && backend.setup.installer.pkexec)
                                        && (backend.setup.checks || []).some(c => c.state !== "ok" && (c.packages || []).length > 0)
@@ -122,12 +136,19 @@ ApplicationWindow {
     // b33: the shelf reads Joy-Cons as the games will (a pair, or each its own player); live, so Separate / Combine show at once
     function syncJoycons() { controls.setJoyconsCombined(backend.options.joycons !== "separate") }
     Connections { target: backend; function onOptionsChanged() { win.syncJoycons() } }
+    // the panels wear the look too, in the colours of the game that is chosen (Theme.qml)
+    readonly property var wornGame: themed && lookGame >= 0 && lookGame < count ? backend.games[lookGame] : null
+    Binding { target: Theme; property: "skin"; value: win.themed ? win.look : "" }
+    Binding { target: Theme; property: "accent"; value: win.wornGame ? win.wornGame.accent : "#8d939f" }
+    Binding { target: Theme; property: "deep"; value: win.wornGame ? win.wornGame.deep : "#2b2e36" }
+    Binding { target: Theme; property: "shot"; value: win.wornGame && backend.arts[win.lookGame] ? backend.arts[win.lookGame].screenshot || backend.arts[win.lookGame].cover || "" : "" }
     // b29: gameshelf --play <id> (a game's launcher entry): at start, or handed over by a second start. Not over an open panel or a
     // running game: then the shelf only comes forward
     function playFromLauncher(i) {
         win.raise(); win.requestActivate()
         if (i < 0 || i >= count || backend.busy || panelOpen) return
-        pick(i)
+        if (themed && lookView.item) lookView.item.show(i)
+        else pick(i)
         startGame(i)
     }
     Connections {
@@ -176,7 +197,9 @@ ApplicationWindow {
     function activate() {
         if (panelOpen)
             return
-        if (selectedIndex < 0) {
+        if (themed) {
+            if (lookView.item) lookView.item.enter()
+        } else if (selectedIndex < 0) {
             pick(hoverIndex < 0 ? at(0) : hoverIndex)
         } else if (selectedIndex === count) {
             if (adderCase.isOpen)
@@ -191,6 +214,7 @@ ApplicationWindow {
     // Esc / Backspace / the controller's B: closes what is on top, else puts the case back. mayExit (Esc and B, not Backspace):
     // with nothing open at all, asks whether to exit Game Shelf
     function back(mayExit) {
+        if (swapping) { lookSwap.finish(); return }
         if (exitVisible) exitVisible = false
         else if (welcomeKeys && welcome.step > 0) welcome.back()
         else if (controllerBar.menuSeat >= 0) controllerBar.menuSeat = -1   // a controller's menu, on the bare shelf
@@ -205,6 +229,9 @@ ApplicationWindow {
         else if (savesIndex >= 0) savesIndex = -1
         else if (optionsVisible) optionsVisible = false
         else if (helpVisible) helpVisible = false
+        else if (addVisible) addVisible = false
+        else if (aboutIndex >= 0) aboutIndex = -1
+        else if (themed && lookView.item && !backend.busy && lookView.item.leave()) return
         else if (selectedIndex >= 0) putBack()
         else if (mayExit) askExit()
     }
@@ -216,15 +243,15 @@ ApplicationWindow {
         const yes = navDefault(navTargets())
         if (yes) { navItem = yes; navShown = true }
     }
-    function openSaves() { if (!backend.busy && !optionsVisible && selectedIndex >= 0 && selectedIndex < count) savesIndex = selectedIndex }
-    function openPictures() { if (!backend.busy && !optionsVisible && selectedIndex >= 0 && selectedIndex < count) artIndex = selectedIndex }
+    function openSaves() { if (!backend.busy && !optionsVisible && currentGame >= 0 && currentGame < count) savesIndex = currentGame }
+    function openPictures() { if (!backend.busy && !optionsVisible && currentGame >= 0 && currentGame < count) artIndex = currentGame }
     // C: in an open case, that game's own controls (b8); else the shelf's
     // kind (2026-12-28): "keys" / "pad" opens that page; left out, the one a connected controller or its absence suggests
     function openControls(forCase, kind) {
-        if (backend.busy || exitVisible) return
+        if (backend.busy || exitVisible || swapping) return
         if (controlsVisible) { controlsPanel.requestClose(); return }
         controlsPanel.tab = kind === "pad" || (kind !== "keys" && (controls.seats || []).some(x => !x.empty)) ? 1 : 0
-        controlsGame = forCase && selectedIndex >= 0 && selectedIndex < count ? selectedIndex : -1
+        controlsGame = forCase && currentGame >= 0 && currentGame < count ? currentGame : -1
         optionsVisible = false
         controlsVisible = true
     }
@@ -236,6 +263,7 @@ ApplicationWindow {
     // (padIgnore: true) or ask to be where the ring starts (padDefault: true; a primary button also counts).
     readonly property Item navScope: exitVisible ? exitDialog : installVisible ? installDialog : setupVisible ? setupPanel : langVisible ? langPanel : tuneVisible ? tunePanel : controlsVisible ? controlsPanel
         : pairVisible ? pairPanel : playersVisible ? playersPanel : artIndex >= 0 ? artPanel : savesIndex >= 0 ? savesPanel : optionsVisible ? optionsPanel : helpVisible ? helpPanel
+        : addVisible ? addPanel : aboutIndex >= 0 ? aboutPanel
         : selectedIndex === count ? adderCase : selectedIndex >= 0 ? cases.itemAt(selectedIndex) : welcomeKeys ? welcome : null
     property Item navItem: null
     property bool navShown: false     // the ring is on screen (hidden again when the mouse moves)
@@ -316,6 +344,7 @@ ApplicationWindow {
         navItem = best; navShown = true; navReveal(); return true
     }
     function navPress() {
+        if (swapping) { lookSwap.finish(); return true }
         const list = navTargets()
         if (!navItem || list.indexOf(navItem) < 0) navItem = navDefault(list)
         if (!navItem) return false
@@ -323,16 +352,19 @@ ApplicationWindow {
         return true
     }
     function navGo(dir) {
+        if (swapping) { lookSwap.finish(); return }
         if (navScope) {
             if (navMove(dir)) return
             if ((dir === "up" || dir === "down") && navScope.scroll) navScope.scroll(dir === "up" ? -120 : 120)   // long text: scroll
             return
         }
+        if (themed) { if (lookView.item && !panelOpen) lookView.item.go(dir); return }
         if (dir === "left" || dir === "right") step(dir === "left" ? -1 : 1)
     }
     // the controller: buttons through the person's own bindings, so A is A here as in the game
     readonly property var padAction: { const m = {}; for (const r of (backend.controlMap.pad || [])) m[r.physical] = r.action; return m }
     function padButton(a) {
+        if (swapping) { lookSwap.finish(); return }
         if (a === "a" && pointer.shown) { pointer.press(); return }   // the stick's pointer is out: A presses where it is (let go = a click; held = a drag)
         if (a === "a") { if (crashBar.visible && !navScope) backend.startAgain(); else if (navScope) navPress(); else activate() }
         else if (a === "b") { if (crashBar.visible && !navScope) backend.clearCrash(); else back(true) }
@@ -356,12 +388,14 @@ ApplicationWindow {
     }
 
     // The game takes the screen while it runs; the shelf comes back after.
+    Timer { id: leave; interval: 600; onTriggered: if (backend.playing) win.hide() }
     Connections {
         target: backend
         function onStateChanged() {
             if (backend.playing && win.visible) {
                 win.wasFullScreen = win.visibility === Window.FullScreen
-                win.hide()
+                if (win.themed) leave.restart()   // a look shows its way into the game first (the game is already starting)
+                else win.hide()
             } else if (!backend.playing && !win.visible) {
                 if (win.wasFullScreen)
                     win.showFullScreen()
@@ -385,21 +419,24 @@ ApplicationWindow {
     Shortcut { sequence: "Backspace"; context: Qt.ApplicationShortcut; onActivated: win.back(false) }
     Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; onActivated: win.openPictures() }
     Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; onActivated: win.openSaves() }
-    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; onActivated: if (!backend.busy && !win.controlsVisible && !win.tuneVisible && !win.langVisible && !win.exitVisible) win.optionsVisible = !win.optionsVisible }
+    Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; onActivated: if (!win.swapping && !backend.busy && !win.controlsVisible && !win.tuneVisible && !win.langVisible && !win.exitVisible) win.optionsVisible = !win.optionsVisible }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut
                onActivated: win.openControls(!win.optionsVisible) }
-    Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; enabled: !!win.navScope; onActivated: win.navGo("up") }
-    Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; enabled: !!win.navScope; onActivated: win.navGo("down") }
+    Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; enabled: !!win.navScope || win.themed; onActivated: win.navGo("up") }
+    Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; enabled: !!win.navScope || win.themed; onActivated: win.navGo("down") }
     // Options' tabs: Tab / Shift+Tab (the controller's L / R, padButton)
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !!win.navScope && !!win.navScope.tabs && win.navScope.tabs.length > 0 && (!win.helpVisible || win.navScope === helpPanel); onActivated: win.navScope.nextTab(1) }
     Shortcut { sequence: "Shift+Tab"; context: Qt.ApplicationShortcut; enabled: !!win.navScope && !!win.navScope.tabs && win.navScope.tabs.length > 0 && (!win.helpVisible || win.navScope === helpPanel); onActivated: win.navScope.nextTab(-1) }
     Shortcut { sequence: "PgUp"; context: Qt.ApplicationShortcut; enabled: win.helpVisible || win.controlsVisible || win.setupVisible; onActivated: (win.setupVisible ? setupPanel : win.controlsVisible ? controlsPanel : helpPanel).scroll(-500) }
     Shortcut { sequence: "PgDown"; context: Qt.ApplicationShortcut; enabled: win.helpVisible || win.controlsVisible || win.setupVisible; onActivated: (win.setupVisible ? setupPanel : win.controlsVisible ? controlsPanel : helpPanel).scroll(500) }
-    Shortcut { sequences: ["?", "H", "F1"]; context: Qt.ApplicationShortcut; onActivated: if (!win.exitVisible) win.helpVisible = !win.helpVisible }
+    Shortcut { sequences: ["?", "H", "F1"]; context: Qt.ApplicationShortcut; onActivated: if (!win.swapping && !win.exitVisible) win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: if (!backend.busy) Qt.quit() }
     Shortcut { sequence: "F11"; context: Qt.ApplicationShortcut
                onActivated: win.visibility === Window.FullScreen ? win.showNormal() : win.showFullScreen() }
 
+    Item {   // the home screen, without its panels: LookSwap takes a picture of it
+    id: home
+    anchors.fill: parent
     // Everything is laid out on a 1920x1080 stage, scaled to fit the window.
     Item {
         id: stage
@@ -407,6 +444,7 @@ ApplicationWindow {
         height: 1080
         anchors.centerIn: parent
         scale: win.k
+        visible: !win.themed
 
         // ---- The shelf: black, the shown game's screenshot above one red-lit line that the cases stand on ----
         readonly property real shelfK: 0.85                // size of the shelf row (cases, name, + button); 1 = the original size
@@ -434,7 +472,7 @@ ApplicationWindow {
             height: stage.lineY
             clip: true
             Repeater {
-                model: backend.games
+                model: win.themed ? [] : backend.games
                 Image {
                     required property var modelData
                     required property int index
@@ -456,6 +494,13 @@ ApplicationWindow {
                     GradientStop { position: 1.0; color: Theme.c("#ff000000") }
                 }
             }
+            Rectangle {   // a little shade at the top, behind the time and the buttons
+                width: parent.width; height: 170
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Theme.c("#73000000") }
+                    GradientStop { position: 1.0; color: Theme.c("#00000000") }
+                }
+            }
             Rectangle {   // and darker on the left, behind the name
                 anchors.fill: parent
                 gradient: Gradient {
@@ -467,6 +512,31 @@ ApplicationWindow {
             }
         }
 
+        // The floor under the line is polished: what stands on the line shows in it, fading out (gone while a case is off the shelf)
+        ShaderEffectSource {
+            id: floorMirror
+            z: 2
+            x: Math.max(0, stage.rowLeft - 30)
+            y: stage.lineY + 2
+            width: stage.width - x; height: 132
+            sourceItem: stage
+            sourceRect: Qt.rect(x, stage.lineY - height, width, height)
+            textureSize: Qt.size(Math.max(64, Math.round(width * Math.min(win.k, 1.5))), Math.max(8, Math.round(height * Math.min(win.k, 1.5))))
+            transform: Scale { yScale: -1; origin.y: floorMirror.height / 2 }
+            opacity: win.selectedIndex >= 0 ? 0 : 1
+            visible: opacity > 0 && !win.themed
+            Behavior on opacity { NumberAnimation { duration: 300 } }
+        }
+        Rectangle {
+            z: 2
+            y: stage.lineY + 2
+            width: stage.width; height: floorMirror.height + 1
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Theme.c("#a6000000") }
+                GradientStop { position: 0.45; color: Theme.c("#e6000000") }
+                GradientStop { position: 1.0; color: Theme.c("#ff000000") }
+            }
+        }
         // The line, and a faint red glow from it downwards.
         Rectangle {
             z: 2
@@ -474,9 +544,48 @@ ApplicationWindow {
             width: stage.width
             height: 1080 - stage.lineY
             gradient: Gradient {
-                GradientStop { position: 0.0; color: Theme.c("#2edc1f26") }
-                GradientStop { position: 0.3; color: Theme.c("#0cdc1f26") }
+                GradientStop { position: 0.0; color: Theme.c("#24dc1f26") }
+                GradientStop { position: 0.3; color: Theme.c("#0adc1f26") }
                 GradientStop { position: 1.0; color: Theme.c("#00dc1f26") }
+            }
+        }
+        Rectangle {   // the line's light on what is just above it
+            z: 2
+            y: stage.lineY - height
+            width: stage.width; height: 26
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Theme.c("#00dc1f26") }
+                GradientStop { position: 1.0; color: Theme.c("#30dc1f26") }
+            }
+        }
+        // Brighter under the case that is pointed at (or under Add Game): it slides along the line
+        Item {
+            id: spot
+            z: 3
+            readonly property bool on: win.hoverIndex >= 0 && win.selectedIndex < 0
+            property real at: stage.rowLeft + 0.5 * stage.pitch
+            readonly property real want: win.hoverIndex === win.count ? addButton.x + addButton.width / 2
+                                       : stage.rowLeft + (win.slot(Math.max(0, win.hoverIndex)) + 0.5) * stage.pitch
+            onWantChanged: if (win.hoverIndex >= 0) { if (opacity < 0.05) { slide.enabled = false; at = want; slide.enabled = true } else at = want }
+            Behavior on at { id: slide; NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+            x: at; y: stage.lineY
+            opacity: on ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 200 } }
+            Rectangle { id: poolShape; width: stage.pitch * 0.9; height: 12; radius: 6; color: Theme.c("#ff2a37"); visible: false }
+            MultiEffect {   // its glow on the floor
+                source: poolShape
+                x: -poolShape.width / 2; y: 3; width: poolShape.width; height: poolShape.height
+                blurEnabled: true; blurMax: 48; blur: 1
+                opacity: 0.85
+            }
+            Rectangle {   // the line itself, lit
+                x: -stage.pitch * 0.5; y: -1; width: stage.pitch; height: 4; radius: 2
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: Theme.light ? Theme.a("#00b8141b") : "#00ffd9dc" }
+                    GradientStop { position: 0.5; color: Theme.light ? Theme.a("#ffb8141b") : "#ffffd9dc" }
+                    GradientStop { position: 1.0; color: Theme.light ? Theme.a("#00b8141b") : "#00ffd9dc" }
+                }
             }
         }
         Rectangle {
@@ -500,20 +609,48 @@ ApplicationWindow {
             x: 90
             width: stage.rowLeft - 90 - 70 * stage.shelfK
             height: 330 * stage.shelfK
-            y: stage.lineY - 6 - height
+            y: stage.lineY - 26 - height
             verticalAlignment: Text.AlignBottom
             text: stage.bgGame ? stage.bgGame.title : win.welcoming ? (win.welcomeDone ? qsTr("Welcome to Game Shelf") : welcome.title) : ""
             color: Theme.c("white")
             wrapMode: Text.WordWrap
             fontSizeMode: Text.Fit          // long names get smaller, never cut
             minimumPixelSize: 34
-            lineHeight: 0.92
+            lineHeight: 0.96
             font.family: "Noto Sans"
-            font.pixelSize: Math.round(92 * stage.shelfK)
-            font.weight: Font.Black
-            font.letterSpacing: -1
+            font.pixelSize: Math.round(78 * stage.shelfK)
+            font.weight: Font.Bold
+            font.letterSpacing: -1.4
             opacity: win.selectedIndex >= 0 ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: 300 } }
+        }
+        // Above the name: a dot in the game's own colour, and when it was last played
+        Row {
+            id: titleNote
+            z: 4
+            x: bigTitle.x + 3
+            y: bigTitle.y + bigTitle.height - bigTitle.contentHeight - height - 12
+            spacing: 12
+            visible: !!stage.bgGame && opacity > 0
+            opacity: bigTitle.opacity
+            function words() {
+                const s = backend.stats[stage.bgIndex]
+                if (!s || !s.lastPlayed || !/\d/.test(s.lastPlayed)) return qsTr("Not played yet")
+                const when = /^(Today|Yesterday),/.test(s.lastPlayed) ? s.lastPlayed.charAt(0).toLowerCase() + s.lastPlayed.slice(1) : s.lastPlayed
+                return /\d/.test(s.playTime || "") ? qsTr("%1 played  ·  last %2").arg(s.playTime).arg(when) : qsTr("Last played %1").arg(when)
+            }
+            Rectangle {
+                width: 10; height: 10; radius: 5; y: Math.round(21 * stage.shelfK * 0.72) - 5
+                color: stage.bgGame ? stage.bgGame.accent : "transparent"
+                Behavior on color { ColorAnimation { duration: 300 } }
+            }
+            Text {
+                width: Math.max(60, bigTitle.width - 25); wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; lineHeight: 1.15
+                text: stage.bgGame ? titleNote.words() : ""
+                color: Theme.c("#d0ffffff")
+                font.family: "Noto Sans"; font.pixelSize: Math.round(21 * stage.shelfK); font.weight: Font.Bold
+                font.capitalization: Font.AllUppercase; font.letterSpacing: 1.8
+            }
         }
 
         // Games being got ready (an add's last step, or the catch-up): playable, but better after. Shown under the case on the
@@ -583,7 +720,7 @@ ApplicationWindow {
 
         Repeater {
             id: cases
-            model: backend.games
+            model: win.themed ? [] : backend.games
             GameCase {
                 required property var modelData
                 required property int index
@@ -618,20 +755,28 @@ ApplicationWindow {
             id: addButton
             z: 5
             readonly property bool lit: addMouse.containsMouse || win.hoverIndex === win.count
-            x: stage.rowRight + 70 * stage.shelfK
-            y: stage.lineY - stage.caseH / 2 - 62 * stage.shelfK
-            width: 110
-            height: 150
-            transformOrigin: Item.TopLeft
-            scale: stage.shelfK
+            x: stage.rowRight + 44 * stage.shelfK
+            width: Math.round(132 * stage.shelfK)
+            height: Math.round(stage.caseH * 0.82)
+            y: stage.lineY - height - 3 - (lit ? 6 : 0)
+            Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
             opacity: win.selectedIndex >= 0 ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: 300 } }
+            Rectangle {   // the empty place
+                anchors.fill: parent
+                radius: 9
+                color: addButton.lit ? Theme.c("#38dc1f26") : Theme.c("#12ffffff")
+                border.color: addButton.lit || beckonRing.on ? Theme.c("#ff5a63") : Theme.c("#59ffffff")
+                border.width: 2
+                Behavior on color { ColorAnimation { duration: 160 } }
+                Behavior on border.color { ColorAnimation { duration: 160 } }
+            }
             // first run, PC ready: a ring pulses out of the + (the next step)
             Rectangle {
                 id: beckonRing
                 readonly property bool on: win.welcoming && backend.setup.can_add === true && !addButton.lit && (win.welcomeDone || welcome.step === 5)
                 anchors.centerIn: plus
-                width: 92; height: 92; radius: 46
+                width: 76; height: 76; radius: 38
                 color: "transparent"; border.color: Theme.c("#ff2a37"); border.width: 3
                 opacity: 0
                 SequentialAnimation on scale {
@@ -646,26 +791,23 @@ ApplicationWindow {
                 }
                 onOnChanged: if (!on) { opacity = 0; scale = 1 }
             }
-            Rectangle {
+            Item {
                 id: plus
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 92; height: 92; radius: 46
-                color: addButton.lit ? Theme.c("#dc1f26") : "transparent"
-                border.color: addButton.lit || beckonRing.on ? Theme.c("#ff5a63") : Theme.c("#8a8a8a")
-                border.width: 3
-                scale: addButton.lit ? 1.06 : 1
+                y: parent.height * 0.5 - height / 2 - 16
+                width: 40; height: 40
+                scale: addButton.lit ? 1.1 : 1
                 Behavior on scale { NumberAnimation { duration: 160 } }
-                Behavior on color { ColorAnimation { duration: 160 } }
-                Rectangle { anchors.centerIn: parent; width: 40; height: 5; radius: 2.5; color: Theme.c("white") }
-                Rectangle { anchors.centerIn: parent; width: 5; height: 40; radius: 2.5; color: Theme.c("white") }
+                Rectangle { anchors.centerIn: parent; width: 34; height: 4; radius: 2; color: addButton.lit ? Theme.c("white") : Theme.c("#d0d0d4") }
+                Rectangle { anchors.centerIn: parent; width: 4; height: 34; radius: 2; color: addButton.lit ? Theme.c("white") : Theme.c("#d0d0d4") }
             }
             Text {
                 anchors.top: plus.bottom
-                anchors.topMargin: 14
+                anchors.topMargin: 10
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: qsTr("Add Game")
-                color: addButton.lit ? Theme.c("white") : Theme.c("#b5b5b5")
-                font.family: "Noto Sans"; font.pixelSize: 20; font.weight: Font.Bold
+                color: addButton.lit ? Theme.c("white") : Theme.c("#c4c4c8")
+                font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.Bold
             }
             MouseArea {
                 id: addMouse
@@ -686,7 +828,7 @@ ApplicationWindow {
             shelfScale: 0.18
             restTurn: 1
             shelfX: addButton.x + addButton.width / 2
-            shelfY: addButton.y + 46
+            shelfY: stage.lineY - addButton.height / 2 - 3
             hovered: false
             selected: win.selectedIndex === win.count
             onPicked: win.pick(win.count)
@@ -712,13 +854,25 @@ ApplicationWindow {
         }
     }
 
+    // A look in the shelf's place
+    Component { id: layersLook; LookLayers { shell: win } }
+    Component { id: dialLook; LookDial { shell: win } }
+    Component { id: cleanLook; LookClean { shell: win } }
+    Component { id: cinemaLook; LookCinema { shell: win } }
+    Component { id: glassLook; LookGlass { shell: win } }
+    Loader {
+        id: lookView
+        anchors.fill: parent
+        sourceComponent: !win.themed ? null : win.look === "layers" ? layersLook : win.look === "dial" ? dialLook : win.look === "cinema" ? cinemaLook : win.look === "glass" ? glassLook : cleanLook
+    }
+
     // Options, in the top right corner: how games are run (OptionsPanel).
     Rectangle {
         id: optionsButton
         z: 150
         anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 22
-        width: optRow.implicitWidth + 36; height: 48; radius: 24
-        visible: !win.optionsVisible
+        width: optRow.implicitWidth + 38; height: 44; radius: 22
+        visible: !win.optionsVisible && !win.themed
         color: optMouse.containsMouse ? Theme.c("#26262a") : Theme.c("#141416")
         opacity: optMouse.containsMouse ? 0.97 : 0.85
         border.color: optMouse.containsMouse ? Theme.c("#3a3a40") : Theme.c("#2a2a2e"); border.width: 1
@@ -727,30 +881,8 @@ ApplicationWindow {
             id: optRow
             anchors.centerIn: parent
             spacing: 10
-            // A gear, drawn (the ⚙ character comes out as a colour emoji)
-            Canvas {
-                width: 22; height: 22
-                anchors.verticalCenter: parent.verticalCenter
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.reset()
-                    ctx.translate(11, 11)
-                    ctx.fillStyle = Theme.c("#c8c8cc")
-                    ctx.beginPath()
-                    const teeth = 8, rOut = 10.5, rIn = 8
-                    for (let i = 0; i < teeth * 2; ++i) {
-                        const r = i % 2 === 0 ? rOut : rIn
-                        const a0 = (i - 0.5) * Math.PI / teeth, a1 = (i + 0.5) * Math.PI / teeth
-                        ctx.lineTo(r * Math.cos(a0), r * Math.sin(a0))
-                        ctx.lineTo(r * Math.cos(a1), r * Math.sin(a1))
-                    }
-                    ctx.closePath()
-                    ctx.moveTo(4, 0)
-                    ctx.arc(0, 0, 4, 0, Math.PI * 2, true)   // the hole, cut out (opposite direction)
-                    ctx.fill()
-                }
-            }
-            Text { text: qsTr("Options"); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 17; font.weight: Font.DemiBold
+            LookIcon { name: "gear"; size: 21; color: Theme.c("#c8c8cc"); anchors.verticalCenter: parent.verticalCenter }
+            Text { text: qsTr("Options"); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold
                    anchors.verticalCenter: parent.verticalCenter }
         }
         MouseArea { id: optMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -761,18 +893,18 @@ ApplicationWindow {
     Rectangle {
         id: setupNotice
         z: 150
-        anchors.top: parent.top; anchors.topMargin: 22
-        anchors.right: helpButton.visible ? helpButton.left : optionsButton.left; anchors.rightMargin: 12
+        anchors.top: parent.top; anchors.topMargin: win.themed ? 100 * win.k : 22   // (a look has its time and controllers up there)
+        anchors.right: win.themed ? parent.right : shelfClock.visible ? shelfClock.left : helpButton.visible ? helpButton.left : optionsButton.left; anchors.rightMargin: win.themed ? 44 * win.k : shelfClock.visible ? 20 : 12
         visible: win.setupBroken && !win.panelOpen
         width: noticeRow.implicitWidth + 36; height: 48; radius: 24
-        color: noticeMouse.containsMouse ? Theme.c("#3a1418") : Theme.c("#2a1014")
+        color: noticeMouse.containsMouse ? Theme.warn("#3a1418") : Theme.warn("#2a1014")
         border.color: Theme.c("#dc1f26"); border.width: 1
         Behavior on color { ColorAnimation { duration: 120 } }
         Row {
             id: noticeRow
             anchors.centerIn: parent
             spacing: 10
-            Rectangle { width: 10; height: 10; radius: 5; color: Theme.c("#ff4d58"); anchors.verticalCenter: parent.verticalCenter }
+            Rectangle { width: 10; height: 10; radius: 5; color: Theme.warn("#ff4d58"); anchors.verticalCenter: parent.verticalCenter }
             Text { text: qsTr("Something the games need is missing"); color: Theme.c("#ffe8e3"); font.family: "Noto Sans"; font.pixelSize: 17
                    font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
         }
@@ -785,8 +917,8 @@ ApplicationWindow {
         z: 150
         anchors.top: parent.top; anchors.right: optionsButton.right; anchors.topMargin: 22
         anchors.rightMargin: optionsButton.visible ? optionsButton.width + 12 : 0
-        width: helpRow.implicitWidth + 36; height: 48; radius: 24
-        visible: !win.helpVisible && !win.optionsVisible
+        width: helpRow.implicitWidth + 38; height: 44; radius: 22
+        visible: !win.helpVisible && !win.optionsVisible && !win.themed
         color: helpMouse.containsMouse ? Theme.c("#26262a") : Theme.c("#141416")
         opacity: helpMouse.containsMouse ? 0.97 : 0.85
         border.color: helpMouse.containsMouse ? Theme.c("#3a3a40") : Theme.c("#2a2a2e"); border.width: 1
@@ -795,28 +927,62 @@ ApplicationWindow {
             id: helpRow
             anchors.centerIn: parent
             spacing: 10
-            Rectangle {   // ? in a ring
-                width: 22; height: 22; radius: 11; color: "transparent"; border.color: Theme.c("#c8c8cc"); border.width: 1.5
-                anchors.verticalCenter: parent.verticalCenter
-                Text { anchors.centerIn: parent; text: "?"; color: Theme.c("#c8c8cc"); font.family: "Noto Sans"; font.pixelSize: 14; font.weight: Font.Bold }
-            }
-            Text { text: qsTr("Help"); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 17; font.weight: Font.DemiBold
+            LookIcon { name: "help"; size: 21; color: Theme.c("#c8c8cc"); anchors.verticalCenter: parent.verticalCenter }
+            Text { text: qsTr("Help"); color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold
                    anchors.verticalCenter: parent.verticalCenter }
         }
         MouseArea { id: helpMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: win.helpVisible = true }
     }
+    // The time, left of Help (Classic; a look has its own)
+    LookStat {
+        id: shelfClock
+        z: 150
+        base: QtObject { readonly property string family: "Noto Sans" }
+        size: 17
+        ink: Theme.c("#ececee")
+        anchors.right: helpButton.left; anchors.rightMargin: 20
+        anchors.verticalCenter: helpButton.verticalCenter
+        visible: helpButton.visible && !win.welcoming
+    }
+    // What the buttons do, bottom right (Classic, on the bare shelf): each is a button too
+    LookHints {
+        id: shelfHints
+        z: 150
+        base: QtObject {
+            readonly property string family: "Noto Sans"
+            readonly property bool onAdd: win.hoverIndex === win.count
+            readonly property var hints: [
+                { cap: "<>", text: qsTr("Choose"), run: () => win.step(1) },
+                { cap: win.padUsed ? "A" : "Enter", text: onAdd ? qsTr("Add a game") : qsTr("Open"), run: () => win.activate() },
+                { cap: win.padUsed ? "+" : "O", text: qsTr("Options"), run: () => { if (!backend.busy) win.optionsVisible = true } },
+                { cap: win.padUsed ? "−" : "H", text: qsTr("Help"), run: () => { win.helpVisible = true } }]
+        }
+        size: 20
+        ink: Theme.c("white"); muted: Theme.c("#b9b9be")
+        plate: Theme.c("#2c2c31"); plateInk: Theme.c("#f0f0f2")
+        transformOrigin: Item.BottomRight
+        scale: 0.8
+        anchors.right: parent.right; anchors.rightMargin: 30
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 28
+        visible: controllerBar.visible && !win.themed && parent.width - controllerBar.width - width * scale > 110
+    }
     // The controllers, bottom left: who plays as which player, and Add controller (Bluetooth pairing).
     ControllerBar {
         id: controllerBar
         z: 150
-        anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 22
-        visible: !win.panelOpen && !win.welcoming && win.selectedIndex < 0
+        // Classic: bottom left. A look: in its top corner, beside the time
+        onTop: win.themed
+        readonly property real edge: win.look === "layers" || win.look === "cinema" || win.look === "glass" ? 66 : win.look === "dial" ? 56 : 64
+        x: !win.themed ? 22 : win.look === "clean" ? edge * win.k : parent.width - edge * win.k - width
+        y: !win.themed ? parent.height - 22 - height : (win.look === "clean" ? 70 : 56) * win.k - height / 2
+        visible: !win.panelOpen && !win.welcoming && win.selectedIndex < 0 && !(win.themed && backend.busy)
         onAddClicked: if (!backend.busy) win.pairVisible = true
         onPlayersClicked: if (!backend.busy) win.playersVisible = true
         onTuneClicked: (seat) => { if (backend.busy) return; win.tuneGame = -1; win.tuneVisible = true; tunePanel.seat = seat }
         onBindsClicked: (seat) => win.openControls(false, "pad")
     }
+    }   // home
     Connections {   // a controller took a new seat: the shelf keeps it, and every game gets it at launch (players=)
         target: controls
         function onSeatIdsChanged() { if (controls.seatIds !== (backend.options.players || "")) backend.setPlayers(controls.seatIds) }
@@ -833,8 +999,11 @@ ApplicationWindow {
         property string text: ""
         property bool shown: false
         z: 400
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom; anchors.bottomMargin: 96
+        // Classic: top left, clear of the cases and the line (2027-01-01); a look: bottom middle, as before
+        anchors.horizontalCenter: win.themed ? parent.horizontalCenter : undefined
+        anchors.bottom: win.themed ? parent.bottom : undefined; anchors.bottomMargin: 96
+        anchors.left: win.themed ? undefined : parent.left; anchors.leftMargin: 22
+        anchors.top: win.themed ? undefined : parent.top; anchors.topMargin: 22
         width: batteryNoteRow.implicitWidth + 44; height: 46; radius: 23
         color: Theme.c("#141416"); border.color: Theme.c("#2a2a2e"); border.width: 1
         opacity: shown ? 0.97 : 0
@@ -845,7 +1014,7 @@ ApplicationWindow {
             anchors.centerIn: parent
             spacing: 10
             BatteryIcon { level: 12; low: true; anchors.verticalCenter: parent.verticalCenter }
-            Text { text: batteryNote.text; color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16
+            Text { text: batteryNote.text; color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: 16
                    anchors.verticalCenter: parent.verticalCenter }
         }
         Timer { id: batteryNoteTimer; interval: 6000; onTriggered: batteryNote.shown = false }
@@ -868,6 +1037,21 @@ ApplicationWindow {
         visible: win.playersVisible
         onClosed: win.playersVisible = false
         onOpenPairing: { win.playersVisible = false; win.pairVisible = true }
+    }
+    AddPanel {
+        id: addPanel
+        z: 288
+        anchors.fill: parent
+        visible: win.addVisible
+        onClosed: win.addVisible = false
+    }
+    AboutPanel {
+        id: aboutPanel
+        z: 288
+        anchors.fill: parent
+        visible: win.aboutIndex >= 0
+        gameIndex: win.aboutIndex
+        onClosed: win.aboutIndex = -1
     }
     ArtPanel {
         id: artPanel
@@ -892,6 +1076,9 @@ ApplicationWindow {
         z: 290
         anchors.fill: parent
         visible: win.optionsVisible
+        opacity: 1 - lookSwap.away; layer.enabled: lookSwap.away > 0
+        lookComing: lookSwap.to
+        onPickLook: (look) => { pointer.shown = false; lookSwap.change(look) }
         onClosed: win.optionsVisible = false
         onOpenControls: (kind) => win.openControls(false, kind)
         onOpenPairing: { win.optionsVisible = false; win.pairVisible = true }
@@ -904,6 +1091,7 @@ ApplicationWindow {
         onMoveShelfFolder: win.pickShelfFolder(true)
         onChangeGameFiles: win.pickGameFiles()
     }
+    LookSwap { id: lookSwap; z: 299; anchors.fill: parent; shell: win; home: home; view: lookView }
     ControlsPanel {
         id: controlsPanel
         z: 293
@@ -942,8 +1130,8 @@ ApplicationWindow {
         width: Math.min(parent.width - 60, 760)
         height: crashCol.implicitHeight + 36
         radius: 12
-        color: Theme.c("#2a1712")
-        border.color: Theme.c("#dc1f26")
+        color: Theme.warn("#2a1712")
+        border.color: Theme.warn("#dc1f26")
         border.width: 2
         Column {
             id: crashCol
@@ -953,23 +1141,23 @@ ApplicationWindow {
             Text {
                 width: parent.width; wrapMode: Text.WordWrap
                 text: backend.crash.message || ""
-                color: Theme.c("#ffe8e3"); font.family: "Noto Sans"; font.pixelSize: 19; font.weight: Font.Bold
+                color: Theme.warn("#ffe8e3"); font.family: Theme.family; font.pixelSize: 19; font.weight: Font.Bold
             }
             Text {
                 width: parent.width; wrapMode: Text.WordWrap
                 text: (backend.crash.detail || "") + (backend.crash.saves ? "  " + qsTr("Your saves from before it started are kept.") : "")
-                color: Theme.c("#e8c9c2"); font.family: "Noto Sans"; font.pixelSize: 15
+                color: Theme.warn("#e8c9c2"); font.family: Theme.family; font.pixelSize: 15
             }
             Text {   // b17: what to try, for this kind of end
                 visible: text !== ""
                 width: parent.width; wrapMode: Text.WordWrap
                 text: backend.crash.advice || ""
-                color: Theme.c("#ffe8e3"); font.family: "Noto Sans"; font.pixelSize: 15; font.weight: Font.DemiBold
+                color: Theme.warn("#ffe8e3"); font.family: Theme.family; font.pixelSize: 15; font.weight: Font.DemiBold
             }
             Text {
                 width: parent.width; wrapMode: Text.WrapAnywhere
                 text: backend.crash.log ? qsTr("Log: %1").arg(backend.crash.log) : ""
-                color: Theme.c("#a88f88"); font.family: "Noto Sans"; font.pixelSize: 13
+                color: Theme.warn("#a88f88"); font.family: Theme.family; font.pixelSize: 13
             }
             Row {
                 spacing: 12
@@ -979,11 +1167,11 @@ ApplicationWindow {
                     id: copyDiag
                     property string note: ""
                     text: note !== "" ? note : qsTr("Copy diagnostics")
-                    flat: true; Material.foreground: Theme.c("#ffe8e3")
+                    flat: true; Material.foreground: Theme.warn("#ffe8e3")
                     onClicked: { const why = backend.copyDiagnostics(); note = why !== "" ? why : qsTr("Copied: paste it into your report on GitHub") }
                     Connections { target: backend; function onStateChanged() { if (backend.busy) copyDiag.note = "" } }
                 }
-                Button { text: qsTr("Close"); flat: true; Material.foreground: Theme.c("#ffe8e3"); onClicked: backend.clearCrash() }
+                Button { text: qsTr("Close"); flat: true; Material.foreground: Theme.warn("#ffe8e3"); onClicked: backend.clearCrash() }
             }
         }
     }
@@ -999,8 +1187,8 @@ ApplicationWindow {
         width: Math.min(parent.width - 60, errorText.implicitWidth + 120)
         height: errorText.implicitHeight + 32
         radius: 10
-        color: Theme.c("#2a1712")
-        border.color: Theme.c("#dc1f26")
+        color: Theme.warn("#2a1712")
+        border.color: Theme.warn("#dc1f26")
         border.width: 2
         Text {
             id: errorText
@@ -1010,9 +1198,9 @@ ApplicationWindow {
             anchors.leftMargin: 22
             anchors.rightMargin: 10
             text: backend.error
-            color: Theme.c("#ffe8e3")
+            color: Theme.warn("#ffe8e3")
             wrapMode: Text.WordWrap
-            font.family: "Noto Sans"
+            font.family: Theme.family
             font.pixelSize: 16
         }
         ToolButton {
@@ -1020,7 +1208,7 @@ ApplicationWindow {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: "✕"
-            Material.foreground: Theme.c("#ffe8e3")
+            Material.foreground: Theme.warn("#ffe8e3")
             onClicked: backend.clearError()
         }
     }
@@ -1147,8 +1335,9 @@ ApplicationWindow {
         }
         Rectangle {
             id: ring
+            antialiasing: true
             readonly property Item shape: win.navItem ? win.navShape(win.navItem) : null
-            visible: win.navShown && !!win.navItem && win.navItem.visible && win.navItem.enabled
+            visible: win.navShown && !win.swapping && !!win.navItem && win.navItem.visible && win.navItem.enabled
             color: "transparent"
             // white between two dark lines: shows on the dark panels and on the case's cream page alike
             // (the shelf's red already means "chosen")
@@ -1160,7 +1349,10 @@ ApplicationWindow {
             FrameAnimation {
                 running: ring.visible
                 onTriggered: {
-                    const r = win.navRect(win.navItem), k = ring.shape && ring.shape.width > 0 ? r.width / ring.shape.width : 1
+                    const r = win.navRect(win.navItem), k = ring.shape && ring.shape.width > 0 && !(win.navItem && win.navItem.padTilt) ? r.width / ring.shape.width : 1
+                    const tilt = (win.navItem && win.navItem.padTilt) || 0, t = ring.shape   // on a slant (the Layers menu): the ring too
+                    ring.rotation = tilt
+                    if (tilt && t) { const c = t.mapToItem(win.contentItem, t.width / 2, t.height / 2); r.x = c.x - t.width / 2; r.y = c.y - t.height / 2; r.width = t.width; r.height = t.height }
                     ring.x = r.x - 5; ring.y = r.y - 5; ring.width = r.width + 10; ring.height = r.height + 10
                     ring.radius = ((ring.shape && ring.shape.radius) || 6) * k + 5
                 }

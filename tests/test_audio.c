@@ -17,6 +17,7 @@ static void begin(unsigned format,unsigned ch,unsigned count){swr_audio_destroy(
  v[9]=1;v[0xb]=(u8)format;w32(v+0xc,48000);w32(v+0x18,ch);wf(v+0x1c,1);wf(v+0x20,1);w64(v+0x60,0x1000);w64(v+0x68,count*ch*(format==6?1:format==5?4:2));w32(v+0x74,count);}
 static void run(void){swr_audio_mix(&o,v,1,sizeof v,NULL,0,NULL,0,NULL,0,st,out);}
 static void near(float x,float y){assert(isfinite(x));assert(fabsf(x-y)<.0001f);}
+float swr_ovl_audio_gain(void) { return 1; } /* the pause menu is not in this test */
 int main(void){g_mem=calloc(1,65536);assert(g_mem);
  begin(2,1,240);for(int i=0;i<240;i++)((i16*)(g_mem+0x1000))[i]=8192;run();near(out[0],.25f*.70710678f);near(out[1],out[0]);assert(played(st)==240&&consumed(st)==1);
  run();assert(consumed(st)==1&&played(st)==240);near(out[0],0);puts("PASS PCM16 mono, gain, completion and duplicate-descriptor protection");

@@ -45,6 +45,7 @@ if ! py="$("$here/swr-python")"; then
   exit 3
 fi
 export SWR_PYTHON="$py"
+export SWR_JOY2_FIND="$here/joy2/joy2_find.py"   # the search for Switch 2 Joy-Cons (runtime/joy2_seat.h; only used with SWR_JOY2_BLE=1)
 
 # The graphics chip (tools/gpus.py, 2026-12-03): the chips Vulkan really has here, asked once and cached (a driver update asks again),
 # never a software renderer. auto = the only one, else the dedicated one plugged in / the integrated one on battery; dedicated,

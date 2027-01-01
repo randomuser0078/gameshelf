@@ -7,11 +7,15 @@ import GameShelfTheme
 PanelFrame {
     id: panel
     title: qsTr("Help")
+    tabIcons: ["play", "save", "pad", "tv", "check", "info"]
     signal openSetup()      // "Check this PC": the setup checks (SetupPanel)
     signal openPair()       // "Add controller" (PairPanel)
     signal openControls()   // "Buttons and keys" (ControlsPanel, the shelf's)
     signal openOptions()    // Options (for the folders, storage and uninstall)
-    subtitle: qsTr("Game Shelf keeps your games as cases on a shelf: take one off, open it and press Play. Everything works with the mouse, the keyboard or a controller.")
+    readonly property bool look: Theme.skin !== ""   // any look but Classic: a list of games, no cases
+    readonly property bool layers: Theme.skin === "layers"
+    subtitle: look ? qsTr("Your games are a list: choose one and press Play. Everything works with the mouse, the keyboard or a controller.")
+        : qsTr("Game Shelf keeps your games as cases on a shelf: take one off, open it and press Play. Everything works with the mouse, the keyboard or a controller.")
 
     tabs: [qsTr("Start here"), qsTr("Saves"), qsTr("Controllers"), qsTr("In a game"), qsTr("Problems"), qsTr("About")]
     bodyHeight: Math.max(tabStart.implicitHeight, tabSaves.implicitHeight, tabPads.implicitHeight, tabGame.implicitHeight,
@@ -22,7 +26,7 @@ PanelFrame {
     component Para: Text {
         width: parent ? parent.width : 0
         wrapMode: Text.WordWrap; textFormat: Text.StyledText
-        color: Theme.c("#9a9aa2"); font.family: "Noto Sans"; font.pixelSize: 14; lineHeight: 1.3
+        color: Theme.c("#9a9aa2"); font.family: Theme.family; font.pixelSize: Theme.px(14); lineHeight: 1.3
     }
     // A numbered step: a ring with the number, a bold line, then the explanation.
     component Step: Item {
@@ -36,16 +40,16 @@ PanelFrame {
             id: num
             width: 30; height: 30; radius: 15
             color: Theme.c("#1f1416"); border.color: Theme.c("#dc1f26"); border.width: 1.5
-            Text { anchors.centerIn: parent; text: s.n; color: Theme.c("#ff4d58"); font.family: "Noto Sans"; font.pixelSize: 14; font.weight: Font.Bold }
+            Text { anchors.centerIn: parent; text: s.n; color: Theme.c("#ff4d58"); font.family: Theme.family; font.pixelSize: Theme.px(14); font.weight: Theme.wt(Font.Bold) }
         }
         Column {
             id: stepCol
             anchors.left: num.right; anchors.leftMargin: 14; anchors.right: parent.right
             spacing: 3
             Text { width: parent.width; text: s.head; wrapMode: Text.WordWrap; color: Theme.c("#ececee")
-                   font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold; topPadding: 4 }
+                   font.family: Theme.family; font.pixelSize: Theme.px(16); font.weight: Theme.wt(Font.DemiBold); topPadding: 4 }
             Text { width: parent.width; text: s.body; wrapMode: Text.WordWrap; textFormat: Text.StyledText; color: Theme.c("#9a9aa2")
-                   font.family: "Noto Sans"; font.pixelSize: 14; lineHeight: 1.25 }
+                   font.family: Theme.family; font.pixelSize: Theme.px(14); lineHeight: 1.25 }
         }
     }
     // A key cap.
@@ -54,7 +58,7 @@ PanelFrame {
         width: Math.max(32, keyText.implicitWidth + 18); height: 30; radius: 7
         color: Theme.c("#1e1e22"); border.color: Theme.c("#3a3a40"); border.width: 1
         Text { id: keyText; anchors.centerIn: parent; color: Theme.c("#e4e4e7")
-               font.family: "Noto Sans"; font.weight: Font.Bold
+               font.family: Theme.family; font.weight: Theme.wt(Font.Bold)
                font.pixelSize: text === "←" || text === "→" ? 18 : 13 }   // the arrows are tiny at 13
     }
     // A short topic in a quiet card.
@@ -70,7 +74,7 @@ PanelFrame {
             id: tipCol
             x: 18; y: 16; width: parent.width - 36
             spacing: 6
-            Text { text: t.head; color: Theme.c("#ececee"); font.family: "Noto Sans"; font.pixelSize: 16; font.weight: Font.DemiBold }
+            Text { text: t.head; color: Theme.c("#ececee"); font.family: Theme.family; font.pixelSize: Theme.px(16); font.weight: Theme.wt(Font.DemiBold) }
             Para { text: t.body }
         }
     }
@@ -97,7 +101,7 @@ PanelFrame {
                     width: parent.width - 132
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData[1]; wrapMode: Text.WordWrap
-                    color: Theme.c("#b4b4bb"); font.family: "Noto Sans"; font.pixelSize: 15
+                    color: Theme.c("#b4b4bb"); font.family: Theme.family; font.pixelSize: Theme.px(15)
                 }
             }
         }
@@ -114,32 +118,40 @@ PanelFrame {
             spacing: 16
             PanelHeading { text: qsTr("PLAYING A GAME"); topPadding: 0 }
             Step { n: 1; head: qsTr("Choose a game")
-                   body: qsTr("Point at a case, or use ← →. Its picture fills the background.") }
-            Step { n: 2; head: qsTr("Take it off the shelf")
-                   body: qsTr("Click the case or press Enter. It opens: the left side has the description, play time and "
+                   body: panel.look ? qsTr("Use ↑ ↓, the mouse wheel, or click its name. Its picture and colours fill the screen.")
+                                   : qsTr("Point at a case, or use ← →. Its picture fills the background.") }
+            Step { n: 2; head: panel.look ? qsTr("See what else it has") : qsTr("Take it off the shelf")
+                   body: panel.look ? (panel.layers ? qsTr("Left and right walk along its buttons: earlier saves, controls, pictures, language, display mode and more.")
+                                                    : qsTr("Press → for its own list: earlier saves, controls, pictures, language, display mode and more. ← goes back."))
+                       : qsTr("Click the case or press Enter. It opens: the left side has the description, play time and "
                             + "settings; the right side holds the cartridge.") }
             Step { n: 3; head: qsTr("Press Play")
-                   body: qsTr("The game starts in its own window, full screen. Nothing on your system is changed for it, "
+                   body: (panel.look ? qsTr("Or press Enter; A on a controller.") + " " : "") + qsTr("The game starts in its own window, full screen. Nothing on your system is changed for it, "
                             + "and no password is asked.") }
             Step { n: 4; head: qsTr("Play, then come back")
-                   body: qsTr("The shelf steps aside while the game runs and returns when you quit it. Esc puts the case back.") }
+                   body: panel.look ? qsTr("Game Shelf steps aside while the game runs and returns when you quit it.")
+                                   : qsTr("The shelf steps aside while the game runs and returns when you quit it. Esc puts the case back.") }
         }
         Column {
             width: panel.colW
             spacing: 12
             PanelHeading { text: qsTr("GOOD TO KNOW"); topPadding: 0 }
+            Tip { head: qsTr("Another look")
+                  body: qsTr("Options, Settings, <b>Look</b> changes how the games and the pause menu are laid out: Classic (cases on a shelf), "
+                           + "Layers, Dial, Clean, Cinema or Glass. In those five ↑ ↓ change the game, Enter plays it, and → has everything else the "
+                           + "case has. Each has a Dark and a Light Mode.") }
             Tip { head: qsTr("Adding a game")
-                  body: qsTr("Click <b>+ Add Game</b> at the end of the row and choose a game file you dumped yourself from your own console "
+                  body: (panel.look ? qsTr("Choose <b>Add a game</b> in the list, then") : qsTr("Click <b>+ Add Game</b> at the end of the row and")) + " " + qsTr("choose a game file you dumped yourself from your own console "
                            + "(.nup or .nsp). The build takes 10 to 60 minutes and keeps going if you close the shelf. "
                            + "Games the shelf already knows get their name and description on their own; the cover and background are taken from your first play.") }
-            Tip { head: qsTr("Inside a case")
+            Tip { head: panel.look ? qsTr("For one game") : qsTr("Inside a case")
                   body: qsTr("<b>Display mode</b> picks docked (sharpest) or handheld (lighter) for that game. "
                            + "<b>Earlier saves</b> brings back a save from before a session. "
                            + "<b>Pictures</b> changes the cover, background and cartridge label.") }
             Keys { rowW: panel.colW
-                   rows: [[["←", "→"], qsTr("Move along the shelf")],
-                          [["Enter"], qsTr("Take the game off the shelf, then play it")],
-                          [["Esc"], qsTr("Put the game back, or close a panel; on the shelf, exit Game Shelf")],
+                   rows: [[panel.look ? ["↑", "↓"] : ["←", "→"], panel.look ? qsTr("Choose a game") : qsTr("Move along the shelf")],
+                          [["Enter"], panel.look ? qsTr("Play it") : qsTr("Take the game off the shelf, then play it")],
+                          [["Esc"], panel.look ? qsTr("Go back, or close a panel; on the home screen, exit Game Shelf") : qsTr("Put the game back, or close a panel; on the shelf, exit Game Shelf")],
                           [["O"], qsTr("Options")],
                           [["F11"], qsTr("Full screen on or off")],
                           [["?", "F1"], qsTr("This help")],
@@ -171,8 +183,8 @@ PanelFrame {
             width: panel.colW
             spacing: 12
             PanelHeading { text: qsTr("GOING BACK, AND MOVING A SAVE"); topPadding: 0 }
-            Step { n: 1; head: qsTr("Open the game's case")
-                   body: qsTr("Take the game off the shelf, then choose <b>Earlier saves</b> (or press S; X on a controller).") }
+            Step { n: 1; head: panel.look ? qsTr("Choose the game") : qsTr("Open the game's case")
+                   body: panel.look ? qsTr("Then choose <b>Earlier saves</b> among its options (or press S; X on a controller).") : qsTr("Take the game off the shelf, then choose <b>Earlier saves</b> (or press S; X on a controller).") }
             Step { n: 2; head: qsTr("Put an earlier save back")
                    body: qsTr("Pick one from the list. Your current save is kept in the list too, so you can always return to it.") }
             Step { n: 3; head: qsTr("Export or import")
@@ -193,14 +205,15 @@ PanelFrame {
             spacing: 12
             PanelHeading { text: qsTr("CONNECTING ONE"); topPadding: 0 }
             Tip { head: qsTr("With a cable")
-                  body: qsTr("Plug it in. It works at once and shows at the bottom of the shelf with its player number.") }
+                  body: panel.look ? qsTr("Plug it in. It works at once and shows at the top of the home screen with its player number.")
+                                   : qsTr("Plug it in. It works at once and shows at the bottom of the shelf with its player number.") }
             Tip { head: qsTr("Over Bluetooth")
-                  body: qsTr("Choose <b>Add controller</b> at the bottom of the shelf, put the controller into pairing mode and pick "
+                  body: (panel.look ? qsTr("Choose <b>Add controller</b> at the top of the home screen,") : qsTr("Choose <b>Add controller</b> at the bottom of the shelf,")) + " " + qsTr("put the controller into pairing mode and pick "
                            + "it from the list. Joy-Con: hold the small round sync button on the rail. Pro Controller: hold the sync "
                            + "button on the top. The panel lists the others. Once paired, a controller connects by itself when you turn it on.") }
             Tip { head: qsTr("Joy-Cons: a pair, or one each")
-                  body: qsTr("Two Joy-Cons play as one controller. For two players with one Joy-Con each, click the pair at the "
-                           + "bottom of the shelf and choose <b>Separate Joy-Cons</b>; <b>Combine Joy-Cons</b> joins them again. "
+                  body: qsTr("Two Joy-Cons play as one controller. For two players with one Joy-Con each, click the pair on the "
+                           + "home screen and choose <b>Separate Joy-Cons</b>; <b>Combine Joy-Cons</b> joins them again. "
                            + "In a game, the pause menu's Players page does the same.") }
             Tip { head: qsTr("It was used on a console since")
                   body: qsTr("A controller that has been paired with a console again forgets this PC. Open <b>Add controller</b>, "
@@ -211,8 +224,11 @@ PanelFrame {
             width: panel.colW
             spacing: 12
             PanelHeading { text: qsTr("USING ONE"); topPadding: 0 }
-            Tip { head: qsTr("On the shelf")
-                  body: qsTr("The <b>d-pad</b> walks the shelf and moves the white ring in a case or a panel; the <b>left stick</b> "
+            Tip { head: panel.look ? qsTr("On the home screen") : qsTr("On the shelf")
+                  body: panel.look ? qsTr("The <b>d-pad</b> walks the games and their options, and moves the ring in a panel; the <b>left stick</b> moves a pointer instead, "
+                           + "the <b>right stick</b> scrolls. <b>A</b> chooses, <b>B</b> goes back, <b>+</b> Options, <b>−</b> Help, <b>X</b> Earlier saves, <b>Y</b> Pictures. "
+                           + "A and B follow your Controls. The arrow keys and Enter do the same.")
+                     : qsTr("The <b>d-pad</b> walks the shelf and moves the white ring in a case or a panel; the <b>left stick</b> "
                            + "moves a pointer instead, the <b>right stick</b> scrolls. <b>A</b> opens, presses or clicks, <b>B</b> goes back, "
                            + "<b>+</b> Options, <b>−</b> Help, and in an open case <b>X</b> Earlier saves, <b>Y</b> Pictures. A and B follow "
                            + "your Controls. The arrow keys and Enter move the same ring.") }
@@ -220,7 +236,8 @@ PanelFrame {
                   body: qsTr("<b>Controls</b> (C, or Options, Input settings) has two pages, <b>Key bindings</b> and <b>Button bindings</b>: "
                            + "what each keyboard key and controller button does, for every game. They look and work like the same "
                            + "pages in a game's pause menu: choose an action, then press the key or button you want for it. One game can have "
-                           + "its own: <b>Controls</b> in its open case (or C there). Other games keep the shelf's.") }
+                           + "its own: ")
+                           + (panel.look ? qsTr("<b>Controls</b> among its options.") : qsTr("<b>Controls</b> in its open case (or C there).")) + " " + qsTr("Other games keep the shelf's.") }
             Tip { head: qsTr("Sticks, rumble and motion")
                   body: qsTr("<b>Controller tuning</b>, in Options, Input settings, and on the Button bindings page, sets each controller's dead zones, sensitivity, rumble and "
                            + "motion, and has a live test that shows what the controller sends.") }
@@ -312,8 +329,53 @@ PanelFrame {
         Para { text: qsTr("Game Shelf <b>%1</b>, game runtime %2. Please name both in a bug report.").arg(Qt.application.version).arg(backend.runtimeId()) }
         Para { text: qsTr("Game Shelf is free software: the recompiler and the game runtime under the AGPL-3.0, the launcher under the MIT licence. The notices of everything else inside are in NOTICE.txt and THIRD_PARTY.md, beside Game Shelf. It is built on SwitchRecomp by MZ Labs.") }
         Para { text: qsTr("Game Shelf is an independent project, not affiliated with or endorsed by Nintendo. It contains no games, keys or firmware.") }
-        PanelHeading { text: qsTr("UPDATING AND REMOVING") }
-        Para { text: qsTr("<b>Updating:</b> download the new release and start it. Your games and saves stay in your Game Shelf folder, and each game takes the new version at its next start.") }
+        // ---- Game Shelf's own update (tools/selfupdate.py): asked for by the button only
+        PanelHeading { text: qsTr("UPDATES") }
+        Para {
+            readonly property var u: backend.update
+            readonly property string st: u.state || ""
+            text: st === "" ? (u.busy ? qsTr("Asking the release page…") : qsTr("Game Shelf looks for a new version only when you ask. Checking contacts github.com; nothing else is sent."))
+                : st === "latest" ? qsTr("You have the newest version, <b>%1</b>.").arg(u.current)
+                : st === "available" ? (u.busy ? qsTr("Starting the download of %1…").arg(u.latest)
+                                               : qsTr("Version <b>%1</b> is out (you have %2). Update downloads it (%3 MB), checks it against its release and tries it before anything is replaced.").arg(u.latest).arg(u.current).arg(Math.round((u.size || 0) / 1048576)))
+                : st === "downloading" ? qsTr("Downloading version %1: %2 of %3 MB").arg(u.latest || "").arg(Math.round((u.done || 0) / 1048576)).arg(Math.round((u.total || 0) / 1048576))
+                : st === "checking" ? qsTr("Checking the download and trying the new version…")
+                : st === "ready" ? (u.busy ? qsTr("Putting version %1 in place…").arg(u.latest)
+                                           : qsTr("Version <b>%1</b> is downloaded and checked. Restart Game Shelf to switch to it: the version you have now is kept beside it, and your games and saves are not touched.").arg(u.latest))
+                : st === "swapped" ? qsTr("Version %1 is in place. The earlier one is kept as %2. Starting it…").arg(u.latest).arg(u.old)
+                : st === "unsupported" ? qsTr("Updating from here works in a downloaded release; %1.").arg(u.message || "")
+                : qsTr("Your games and saves stay in your Game Shelf folder, and each game takes the new version at its next start.")
+        }
+        PanelNote {
+            failed: true
+            text: (backend.update.state === "error" || backend.update.state === "ready") && backend.update.message ? backend.update.message : ""
+        }
+        Row {
+            spacing: 12
+            visible: backend.update.state !== "unsupported" && backend.update.state !== "swapped"
+            PanelButton {
+                visible: ["", "latest", "error"].indexOf(backend.update.state || "") >= 0
+                enabled_: !backend.update.busy
+                label: backend.update.busy ? qsTr("Checking…") : (backend.update.state || "") === "" ? qsTr("Check for updates") : qsTr("Check again")
+                onClicked: backend.checkUpdate()
+            }
+            PanelButton {
+                visible: backend.update.state === "available" || backend.update.state === "downloading" || backend.update.state === "checking"
+                enabled_: backend.update.state === "available" && !backend.update.busy
+                primary: true
+                label: backend.update.state === "available" && !backend.update.busy ? qsTr("Update to %1").arg(backend.update.latest) : qsTr("Updating…")
+                onClicked: backend.getUpdate()
+            }
+            PanelButton {
+                visible: backend.update.state === "ready"
+                enabled_: !backend.update.busy
+                primary: true
+                label: qsTr("Restart Game Shelf")
+                onClicked: backend.finishUpdate()
+            }
+        }
+        Para { text: qsTr("Each game takes the new version at its next start. To go back, rename the kept earlier version to the name Game Shelf has now. Releases: github.com/randomuser0078/gameshelf/releases") }
+        PanelHeading { text: qsTr("REMOVING") }
         Para { text: qsTr("<b>Removing a game:</b> Options, Storage lists every game with its size and an Uninstall button; you choose whether its saves go too.") }
         Para { text: qsTr("<b>Removing Game Shelf:</b> UNINSTALL.md, beside Game Shelf, lists every folder it uses.") }
         PanelButton { label: qsTr("Options…"); onClicked: panel.openOptions() }

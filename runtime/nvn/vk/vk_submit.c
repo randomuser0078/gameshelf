@@ -131,8 +131,18 @@ static void flush_locked(void) {
     swr_lock_take(&g_vk.qlock);
     { int vkm_sb_wait_info(VkSemaphoreSubmitInfo *); static VkSemaphoreSubmitInfo sbw;   // e13: every batch after the sparse binds made so far (g_vk.qlock held)
       if (vkm_sb_wait_info(&sbw)) for (int k = 0; k < n; k++) { si[k].waitSemaphoreInfoCount = 1; si[k].pWaitSemaphoreInfos = &sbw; } }
-    VkResult r = vkQueueSubmit2(g_vk.q, (uint32_t)n, si, VK_NULL_HANDLE);
+    // No memory for a submission is not a lost device: Vulkan leaves everything as it was, so the same call can be made again (2026-12-30). It used to be
+    // dropped, and the game then waited a minute for work the GPU never got. Tried for about 2 s; NXRT_VK_TEST_SUBMIT_OOM=N makes the first N tries fail
+    VkResult r; int tries = 0;
+    { static int test = -1; if (test < 0) { const char *e = getenv("NXRT_VK_TEST_SUBMIT_OOM"); test = e ? atoi(e) : 0; }
+      for (;; tries++) {
+          r = test > 0 && last > 2000 ? (test--, VK_ERROR_OUT_OF_DEVICE_MEMORY) : vkQueueSubmit2(g_vk.q, (uint32_t)n, si, VK_NULL_HANDLE);
+          if ((r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) || tries >= 40) break;
+          swr_lock_drop(&g_vk.qlock); swr_sleep_ms(50); swr_lock_take(&g_vk.qlock);
+      } }
     swr_lock_drop(&g_vk.qlock);
+    if (r == VK_SUCCESS && tries) VKRED("a submission had no memory (%d tries), then went through", tries);
+    if (r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) vk_lost_end("The graphics card is out of memory (a submission was refused for 2 seconds).");
     if (r != VK_SUCCESS) { VKRED("vkQueueSubmit2 failed (%d) for %d submissions up to %llu", r, n, (unsigned long long)last); vk_lost("a submit", r); }
     atomic_store(&g_vk.tl_submitted, last);
     atomic_fetch_add(&g_qsubs, 1); vks_tl('F', last, (uint64_t)n);

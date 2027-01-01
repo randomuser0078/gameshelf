@@ -7,6 +7,7 @@ PanelFrame {
     title: qsTr("This PC")
     subtitle: qsTr("What Game Shelf needs to run and add games, and what this PC has. Nothing is changed or downloaded here.")
     maxWidth: 860
+    icon: "check"
     signal openInstall()
     signal changeFolder()
     signal changeGameFiles()

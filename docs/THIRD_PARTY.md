@@ -12,6 +12,7 @@ This table lists what else is inside, where its notice is, and where its exact s
 | SDL 2.32.10 | zlib | `gameshelf/licenses/sdl2/` | the SDL release archive, sha256 in `SOURCE.txt` |
 | xcb-util family, brotli (copied from Ubuntu 22.04) | MIT / X11 | `gameshelf/licenses/system/` (Debian copyright files) | archive.ubuntu.com (jammy) |
 | Noto Sans (Game Shelf's text) | OFL-1.1 | `gameshelf/licenses/noto-sans/` | notofonts release 2026.10.01 |
+| Barlow Condensed, Lexend, Geist (the looks' text, Game Shelf and pause menu) | OFL-1.1 | `gameshelf/licenses/look-fonts/`, `recomp/third_party/overlay-fonts/` | `SOURCE.txt` there |
 | CPython 3.14.10 (python-build-standalone 20261201) | PSF-2.0 | `recomp/python/lib/python3.14/LICENSE.txt` | pinned in `tools/release/pins.json` (sha256) |
 | Libraries linked into that Python (OpenSSL 3, zlib, zlib-ng, libffi, mpdecimal, expat, bzip2, xz, zstd, libedit, ncurses, SQLite, Berkeley DB, libuuid, libX11/libXau/libxcb) | Apache-2.0, zlib, MIT, BSD, public domain and others | `recomp/python/licenses/` (each library's text, `SOURCE.txt`) | python-build-standalone's build for that tag |
 | Game runtime `bin/runtime_linux_x11`: libvpx, dav1d, libopus, astc-encoder, bc7enc, stb_dxt, FSR 2, stb_truetype, RenderDoc's API header, the audio-effect DSP | BSD-3 (+ patent grant), BSD-2, BSD-3, Apache-2.0, MIT, MIT/PD, MIT, MIT/PD, MIT, MIT | beside each one's source under `recomp/runtime/` and `recomp/third_party/` | in `recomp/` (SOURCE.txt / README.md name upstream and commit) |

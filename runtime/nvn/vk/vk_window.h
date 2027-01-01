@@ -20,6 +20,8 @@ void vkw_request_size(int w, int h);                     // asks the window thre
 void vkw_request_fullscreen(int on);                     // borderless fullscreen on the window's display (Alt+Enter and F11 toggle it too)
 void vkw_set_close_handler(void (*fn)(void));            // called on the window thread when the user closes the window (default: ExitProcess(0))
 void vkw_set_title(const char *title);
+void vkw_swapchain_guard(void);                          // X11 on NVIDIA: right after the device is made, before any other thread uses it (vk_window_x11.c)
+void vkw_swapchain_guard_end(void);                      // before the device goes
 
 #ifdef __cplusplus
 }

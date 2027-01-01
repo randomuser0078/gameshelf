@@ -15,6 +15,21 @@ launcher, **Game Shelf**, that keeps your games as cases on a shelf: add a dump,
 > Game Shelf is an independent project. It is not affiliated with, endorsed by or sponsored by Nintendo. Nintendo Switch
 > and the names of the games are trademarks of their owners, used here only to say what the software works with.
 
+## New in 0.1.27
+
+- **Six looks.** The home screen and the in-game pause menu can wear one of six looks, each in Dark and Light Mode:
+  Classic (the shelf of game cases, now polished), Layers, Dial, Clean, Cinema and Glass. See [Looks](#looks) below.
+- **Switch 2 Joy-Cons.** Joy-Con 2 over Bluetooth, as a pair or one each, with motion, HD rumble and the real mouse
+  sensor. New, and switched on per game: [Switch 2 Joy-Cons](docs/JOYCON2.md) says how.
+- **A polished Classic.** The original look got a calmer home screen (last played line, a mirrored floor, a line of light
+  under the case you point at), softer panels with button hints, and a tidier pause menu with level bars.
+- **Update from inside Game Shelf.** Help → About → Check for updates: a newer release is downloaded, checked and put in
+  place, and the version you had is kept beside it. Only when you press the button.
+- **Skateboarding without a Joy-Con 2.** Switch Sports Resort's Skateboarding is played another way on other controllers,
+  and the game now says how when the sport starts.
+
+Everything else since the last release is in the [changelog](CHANGELOG.md).
+
 ## Games
 
 These games are checked on every release, on an NVIDIA RTX 5080 Laptop GPU and on an AMD Radeon 890M (an integrated chip):
@@ -47,8 +62,21 @@ may work, or may need fixes: every new game so far has found something.
 
 ![Help's tabs: Start here, Saves, Controllers, In a game, Problems, About](docs/images/shelf/help.gif)
 
-The pictures show the plain cases a game has before it gets a cover. Game Shelf takes a cover and a background from
-your first play of each game, or you choose your own under **Pictures** in the game's open case; none are included.
+\* **Placeholder images.** The covers and backgrounds in these pictures were drawn for this page and are marked
+"placeholder image": no game art is included with Game Shelf. On your PC a game gets its cover and background from your
+first play of it, or you choose your own under **Pictures** in the game's open case, and you can change them any time.
+
+## Looks
+
+Choose one in **Options → Settings → Look**. The home screen changes at once, with its own animation; the pause menu
+follows from the next start of a game. Every look works with a mouse, a keyboard or a controller, in Dark and Light Mode.
+Each clip shows the home screen, a game's own options and then that look's pause menu.
+
+| | |
+|---|---|
+| ![Classic](docs/images/looks/classic.gif) **Classic**: game cases standing on a shelf. The default | ![Layers](docs/images/looks/layers.gif) **Layers**: every game a slanted strip of its own picture |
+| ![Dial](docs/images/looks/dial.gif) **Dial**: a metal dial with the game in its lens | ![Clean](docs/images/looks/clean.gif) **Clean**: names on one side, the game on the other |
+| ![Cinema](docs/images/looks/cinema.gif) **Cinema**: the game fills the screen, its name large at the bottom | ![Glass](docs/images/looks/glass.gif) **Glass**: the names on a pane of frosted glass |
 
 ## What you get
 
@@ -56,7 +84,9 @@ your first play of each game, or you choose your own under **Pictures** in the g
 - **Game Shelf.** A launcher you can use with a mouse, a keyboard or a controller: covers, play time, earlier saves with
   export and import, per-game controls and settings, storage use and uninstall.
 - **Controllers.** Switch Pro Controller and Joy-Cons (with motion, as a pair or one per player), Xbox, PlayStation and
-  most others; up to four players; Bluetooth pairing from Game Shelf and from the pause menu.
+  most others; up to four players; Bluetooth pairing from Game Shelf and from the pause menu. Switch 2 Joy-Cons too,
+  with HD rumble and the mouse sensor, once switched on: see [Switch 2 Joy-Cons](docs/JOYCON2.md).
+- **Six looks.** Classic, Layers, Dial, Clean, Cinema and Glass, for the home screen and the pause menu.
 - **An in-game pause menu.** Volume, frame-rate limit, vsync, display mode, controls and rebinding, controller tuning,
   players, screenshots, restarting the game, an FPS counter and a performance view.
 - **Cheats, if you want them.** An optional Cheats page in the pause menu for Ocarina of Time, Pokémon Legends: Z-A, Mario
@@ -66,6 +96,8 @@ your first play of each game, or you choose your own under **Pictures** in the g
 - **Smooth after the first visit.** Graphics are prepared for your chip when a game is added; the first time you enter a
   new area it can still stutter briefly.
 - **Offline.** Games can only reach your own PC (127.0.0.1); nothing is downloaded while you play. See [Security](SECURITY.md).
+- **Updates when you ask.** Help → About → Check for updates fetches a newer release, checks it and switches to it, keeping
+  the version you had. Game Shelf never looks by itself.
 
 ## Getting started
 
@@ -86,6 +118,7 @@ Windows is not available yet; it will follow.
 - [Install guide](docs/INSTALL.md)
 - [Compatibility](docs/COMPATIBILITY.md) and [known issues](docs/KNOWN_ISSUES.md)
 - [Cheats](docs/CHEATS.md)
+- [Switch 2 Joy-Cons](docs/JOYCON2.md)
 - [Removing Game Shelf](UNINSTALL.md) and [security notes](SECURITY.md)
 - [How it works](docs/ARCHITECTURE.md)
 - [Developer guide](DEVELOPER_GUIDE.md), [debug switches](docs/DEBUG_SWITCHES.md) and [contributing](CONTRIBUTING.md)

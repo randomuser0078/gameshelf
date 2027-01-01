@@ -9,6 +9,7 @@
 // play history the recompiled games leave behind.
 struct Game {
     QString id, titleId, title, spineTop, spineTitle, accent, description;
+    QString deep;      // the looks' dark companion of accent (games.json "deep", else deepColour(accent))
     QString console;   // "switch1" for an original Switch title: its game card is grey; empty = Switch 2 (red)
     QString exe;        // absolute path of the recompiled executable
     QString cover;      // absolute paths of the art
@@ -36,6 +37,7 @@ struct Library {
     QString buttons;         // switch or xbox: every game's button_layout, set at launch; empty: each game's ini as it is
     QString sounds;          // interface sounds: on (empty = on), quiet or off
     QString appearance;      // 2026-12-16: dark (empty = dark: the black and red look) or light (white and blue); the pause menu too
+    QString look;            // 2026-12-31: the home screen's and the pause menu's layout: classic (empty = classic: the shelf), layers, dial, clean, cinema or glass
     QString memory;          // a28: "lean" = games load graphics data as it is needed (NXRT_VK_PREWARM_LEAN=1); empty = everything up front
     QString joycons;         // b33: Joy-Cons play as a pair (empty = pair: SDL combines a left and a right) or separate (each its own player)
     QString order;           // the shelf's order (b30): recent (empty = recent: last played first) or added (games.json's order)
@@ -71,6 +73,8 @@ struct PlayHistory {
 };
 
 QString expandHome(const QString &path);
+// The dark companion of a game's colour, for the looks' grounds: the same hue, deep; a yellow turns to burnt orange (dark yellow is mud)
+QString deepColour(const QString &accent);
 // The recompiler's paths, as its tools see them (tools/swrpaths.py): the variable from the environment, then
 // ~/.config/switchrecomp/paths.env, else the default. recompRepo: SWR_REPO (~/Projects/gameshelf-recomp);
 // recompGames: SWR_GAMES, the built games and checks/ (~/Games/Game Shelf; the person can pick it)

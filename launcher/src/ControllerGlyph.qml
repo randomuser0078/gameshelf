@@ -55,13 +55,18 @@ Canvas {
         ctx.strokeStyle = g.empty ? Theme.c("#55555c") : g.ink
         if (g.empty)
             ctx.setLineDash([3, 3])
-        if (kind === "joycon-left" || kind === "joycon-right") {
+        const two = kind.startsWith("joycon2-")   // the Switch 2's: a dark body, its colour on the rail (its straight side)
+        const blue = two ? "#3c3c44" : "#1fb4ea", red = two ? "#3c3c44" : "#ff4b55"
+        const rail = (x, col) => { if (!two || g.empty) return; ctx.fillStyle = col; ctx.fillRect(x, h * 0.16, 2, h * 0.68) }
+        if (kind.endsWith("-left") || kind.endsWith("-right")) {
+            const jw = h * 0.42, left = kind.endsWith("-left")
+            joycon(ctx, (w - jw) / 2, jw, h, left ? blue : red)
+            rail(left ? (w + jw) / 2 - 2 : (w - jw) / 2, left ? "#1fb4ea" : "#ff4b55")
+        } else if (kind === "joycon-pair" || kind === "joycon2-pair") {
             const jw = h * 0.42
-            joycon(ctx, (w - jw) / 2, jw, h, kind === "joycon-left" ? "#1fb4ea" : "#ff4b55")
-        } else if (kind === "joycon-pair") {
-            const jw = h * 0.42
-            joycon(ctx, w / 2 - jw - 1.5, jw, h, "#1fb4ea")
-            joycon(ctx, w / 2 + 1.5, jw, h, "#ff4b55")
+            joycon(ctx, w / 2 - jw - 1.5, jw, h, blue)
+            joycon(ctx, w / 2 + 1.5, jw, h, red)
+            rail(w / 2 - 3.5, "#1fb4ea"); rail(w / 2 + 1.5, "#ff4b55")
         } else {
             pad(ctx, w, h)
             if (g.empty) { ctx.stroke(); return }

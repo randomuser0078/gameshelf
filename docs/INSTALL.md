@@ -4,7 +4,8 @@ Game Shelf turns Switch and Switch 2 games you dumped yourself, from your own co
 your PC. This guide takes you from the download to your first game. It takes about ten minutes of your time, plus the
 10 to 60 minutes a game takes to build (it builds on its own while you do something else).
 
-No games, keys or firmware come with Game Shelf, and it downloads nothing while it runs.
+No games, keys or firmware come with Game Shelf, and it downloads nothing while it runs, except its own update when you ask for it
+(Help → About → Check for updates).
 
 Windows is not available yet. It is being worked on and will follow.
 
@@ -121,8 +122,14 @@ Linux sees. Pair Bluetooth controllers with **+ Add controller** at the bottom l
 
 ## Updating
 
-Download the new release and start it. It uses the same Game Shelf folder, so your games and saves stay. A game takes the
-new version at its next start; if its graphics need preparing again, Game Shelf does that in the background.
+From 0.1.27 on: **Help → About → Check for updates**. If a newer version is out, **Update** downloads it, checks it against
+its release and tries it; **Restart Game Shelf** then switches to it. The AppImage file or the release folder keeps its name
+and place, so shortcuts keep working, and the version you had is kept beside it as `<name>.old-<version>` (rename it back to
+undo; delete it when you are happy). Game Shelf never looks for updates by itself.
+
+By hand, as before: download the new release and start it. Either way it uses the same Game Shelf folder, so your games and
+saves stay. A game takes the new version at its next start; if its graphics need preparing again, Game Shelf does that in
+the background.
 
 ## Removing it
 

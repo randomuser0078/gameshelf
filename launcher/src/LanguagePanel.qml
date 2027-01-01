@@ -9,8 +9,10 @@ PanelFrame {
     readonly property bool forGame: gameIndex >= 0 && gameIndex < backend.games.length
     readonly property string gameTitle: forGame ? backend.games[gameIndex].title : ""
     title: forGame ? qsTr("Language for %1").arg(gameTitle) : qsTr("Game language")
+    menuName: qsTr("Language"); menuHead: forGame ? shortTitle(gameTitle) : "Game Shelf"
     subtitle: qsTr("The language games are told the console is set to. A game that doesn't have it picks its own nearest. It applies the next time the game starts.")
     maxWidth: 900
+    icon: "globe"
 
     // the runtime's codes (library.cpp gameLanguageCodes), in their own words; zh-CN / zh-TW are the older names of zh-Hans / zh-Hant
     readonly property var names: ({

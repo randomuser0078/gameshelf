@@ -95,6 +95,11 @@ int vk_dev_open(const vk_dev_opts *o, const char *const *inst_exts, uint32_t n_i
         VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
         VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT, on_debug, NULL};
     VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, g_vk.validation && g_vk.has.debug_utils ? &dci : NULL, 0, &app, nl, layers, ne, exts};
+#ifndef _WIN32
+    // A Steam Deck in Gaming Mode sets this for its half-rate shading switch: RADV then compiles every pipeline another way, and none of the prepared ones fit
+    // (mkw-recomp 0cd2c50b). NXRT_VK_KEEP_VRS=1: left as it is
+    if (getenv("RADV_FORCE_VRS_CONFIG_FILE") && !getenv("NXRT_VK_KEEP_VRS")) { unsetenv("RADV_FORCE_VRS_CONFIG_FILE"); VKLOG("RADV_FORCE_VRS_CONFIG_FILE taken out: the prepared pipelines would not fit (NXRT_VK_KEEP_VRS=1: kept)"); }
+#endif
     // 32 lanes in vertex and geometry shaders on AMD's Mesa driver (c13, 2026-12-08). The translated code is Maxwell's: ballots, votes and shuffles
     // are 32 lanes wide. Fragment and compute shaders are pinned to 32 through VK_EXT_subgroup_size_control (vk_pipe.c sg_pin), but RADV takes a
     // required size only there (requiredSubgroupSizeStages 0xf0) and runs geometry shaders 64 wide: Donkey Kong Bananza's terrain geometry shader
@@ -379,6 +384,9 @@ void vk_dev_close(void) {
     vk_retire_poll();
     void vk_alloc_shutdown(void); vk_alloc_shutdown();
     if (g_vk.tl) vkDestroySemaphore(g_vk.dev, g_vk.tl, NULL);
+#ifndef _WIN32
+    { void vkw_swapchain_guard_end(void); vkw_swapchain_guard_end(); }
+#endif
     vkDestroyDevice(g_vk.dev, NULL);
     if (g_vk.dbg && vkDestroyDebugUtilsMessengerEXT) vkDestroyDebugUtilsMessengerEXT(g_vk.inst, g_vk.dbg, NULL);
     vkDestroyInstance(g_vk.inst, NULL);
@@ -690,7 +698,9 @@ void vk_lost_end(const char *what) {
     nxrt_die("%s The game had to close. Start it again; if it happens at the same place, update the graphics driver.", what);
 }
 void vk_lost(const char *where, VkResult r) {
-    if (r != VK_ERROR_DEVICE_LOST || !g_vk.dev || atomic_exchange(&g_vk.lost, 1)) return;
+    // VK_ERROR_UNKNOWN: a driver that cannot say what happened. Nothing after it is known to run, so it is a loss too (2026-12-30; it used to pass without a word)
+    if ((r != VK_ERROR_DEVICE_LOST && r != VK_ERROR_UNKNOWN) || !g_vk.dev || atomic_exchange(&g_vk.lost, 1)) return;
+    if (r == VK_ERROR_UNKNOWN) VKRED("the driver answered VK_ERROR_UNKNOWN at %s: taken as a lost device", where);
     int stall = !strncmp(where, "a wait that never ends", 22);   // not reported lost by the driver: vks_wait ends the game itself if the wait goes on
     VKRED("the GPU stopped responding (device lost, first seen at %s); what it was doing:", where);
     char t[256];

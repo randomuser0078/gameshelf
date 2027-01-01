@@ -9,6 +9,7 @@
 #include <string.h>
 #include "ctl_shapes.h"
 
+static int g_ct_two; /* 1: a Joy-Con kind is drawn as the Switch 2's (the caller sets it before ctl_draw) */
 /* ---- the live state the drawing reads (ctl_draw sets it) ---- */
 static uint64_t g_cb;    /* buttons by position (pad_layout.h bits; 8 / 9 the triggers past 7700), extras at PAD_EXTRA_SHIFT */
 static uint32_t g_cx;    /* extra buttons as SDL numbers: bit 5 Home, bit 15 Capture */
@@ -473,6 +474,33 @@ static void ct_jshoulder(float cx, float cy, int left, int pressed) { /* L / R: 
   }
   ct_ink(pressed, 0);
 }
+#define CT_BLUE2 0xff2fb5eeu /* the left one's colour (the ring round its stick) */
+#define CT_RED2 0xfff2603fu  /* the right one's */
+static void ct_ring2(float x, float y, uint32_t c) {
+  cp_circle(x, y, 31);
+  cp_stroke_w(c, 2.75f, 1);
+}
+/* SL / SR of a Joy-Con used alone: rounded rectangles. The Switch 2's (two) are set into its solid rail, a little of each standing out
+   of it; the first Joy-Con's sit on its straight edge */
+static void ct_jedges(int left, int two) {
+  float x = two ? (left ? 269.8f : 316.7f) : left ? 267.2f : 319.3f;
+  cp_rrect(x, 83, 12, 54, 2.4f);
+  ct_ink(con(left ? CB_L : CB_R), CT_BODY);
+  cp_rrect(x, 237, 12, 54, 2.4f);
+  ct_ink(con(left ? CB_R : CB_L), CT_BODY);
+}
+/* the rail: an outline with its four contacts; solid on a Joy-Con used alone (SL and SR are set into it) */
+static void ct_j2rail(float x, int single) {
+  cp_rrect(x, 40, 11.5f, 324, 2.4f);
+  ct_ink(0, single ? CT_LINE : 0);
+  if(single) return;
+  for(int i = 0; i < 4; i++) {
+    cp_begin();
+    float y = 181 + i * 9.4f;
+    cp_pt(x + 3.6f, y), cp_pt(x + 7.9f, y), cp_pt(x + 7.9f, y + 4.6f), cp_pt(x + 3.6f, y + 4.6f);
+    cp_fill(CT_LINE);
+  }
+}
 static void ct_joycons(int which, const uint64_t* single, int32_t sax, int32_t say) {
   if(which & 1) {
     ct_jbody(148.6f, 13.8f, 117.4f, 376.2f, 1);
@@ -493,10 +521,7 @@ static void ct_joycons(int which, const uint64_t* single, int32_t sax, int32_t s
       ct_tri(D[i].x, D[i].y, D[i].dx, D[i].dy, 4, on);
     }
     ct_rrect_part(223.5f, 276.8f, 17, 17, 2.5f, single ? conx(CX_HOME | CX_CAPTURE) : conx(CX_CAPTURE));
-    if(single) { /* SL, SR on the straight edge */
-      ct_rrect_part(268, 94, 9, 34, 4.5f, con(CB_L));
-      ct_rrect_part(268, 248, 9, 35, 4.5f, con(CB_R));
-    }
+    if(single) ct_jedges(1, 0); /* SL, SR on the straight edge */
   }
   if(which & 2) {
     ct_jbody(332.5f, 13.8f, 118.9f, 376.2f, 0);
@@ -516,10 +541,101 @@ static void ct_joycons(int which, const uint64_t* single, int32_t sax, int32_t s
     static const float ring[1] = {26};
     ct_stick(388, 212.4f, ring, 1, 19.3f, 0, single ? sax : g_cax[2], single ? say : g_cax[3], con(single ? CB_LS | CB_RS : CB_RS), 6);
     ct_ring(367.2f, 285, 12.4f, single ? conx(CX_HOME | CX_CAPTURE) : conx(CX_HOME));
-    if(single) { /* SR, SL on the straight edge */
-      ct_rrect_part(321.5f, 94, 9, 34, 4.5f, con(CB_R));
-      ct_rrect_part(321.5f, 248, 9, 35, 4.5f, con(CB_L));
+    if(single) ct_jedges(0, 0);
+  }
+}
+
+/* ---- the Switch 2's Joy-Cons (2026-12-30; Game Shelf's ControllerTest.qml joycons2, the same numbers): a rounder body with its rail
+   and the rail's four contacts on the straight side, a larger stick with a second ring, larger buttons, Capture a square with a ring in
+   it, and on the right one a bare plus, Home with a house and the square C button below it. C has no button number here: never lit */
+static void ct_j2body(float x, float y, float w, float h, int left) {
+  const float R = 62, r = 9, P = 1.5707963f;
+  cp_begin();
+  if(left) {
+    cp_arc(x + w - r, y + r, r, -P, 0);
+    cp_arc(x + w - r, y + h - r, r, 0, P);
+    cp_arc(x + R, y + h - R, R, P, 2 * P);
+    cp_arc(x + R, y + R, R, 2 * P, 3 * P);
+  } else {
+    cp_arc(x + w - R, y + R, R, -P, 0);
+    cp_arc(x + w - R, y + h - R, R, 0, P);
+    cp_arc(x + r, y + h - r, r, P, 2 * P);
+    cp_arc(x + r, y + r, r, 2 * P, 3 * P);
+  }
+  ct_ink(0, CT_BODY);
+}
+static void ct_j2shoulder(float cx, float cy, int left, int pressed) {
+  const float R = 60, t = 12, run = 14, P = 3.1415927f;
+  cp_begin();
+  if(left) {
+    cp_arc(cx, cy, R, P * 1.03f, P * 1.5f);
+    cp_pt(cx + run, cy - R), cp_pt(cx + run, cy - R + t), cp_pt(cx, cy - R + t);
+    cp_arc(cx, cy, R - t, P * 1.5f, P * 1.03f);
+  } else {
+    cp_pt(cx - run, cy - R);
+    cp_arc(cx, cy, R, P * 1.5f, P * 1.97f);
+    cp_arc(cx, cy, R - t, P * 1.97f, P * 1.5f);
+    cp_pt(cx - run, cy - R + t);
+  }
+  ct_ink(pressed, 0);
+}
+static void ct_joycons2(int which, const uint64_t* single, int32_t sax, int32_t say) {
+  static const float rings[2] = {31, 25.6f};
+  if(which & 1) {
+    ct_j2body(148.6f, 13.8f, 117.4f, 376.2f, 1);
+    ct_j2rail(267.6f, single != NULL);
+    if(!single) {
+      ct_j2shoulder(210.6f, 75.8f, 1, con(CB_L));
+      ct_text("Left", 207.3f, 345, 15, 0);
     }
+    ct_rrect_part(231, 56, 22, 6.4f, 3.2f, single ? con(CB_PLUS | CB_MINUS) : con(CB_MINUS));
+    ct_stick(208.8f, 113.2f, rings, 2, 19.6f, 12, single ? sax : g_cax[0], single ? say : g_cax[1], con(single ? CB_LS | CB_RS : CB_LS), 6);
+    static const struct {
+      uint64_t m;
+      float x, y, dx, dy;
+    } D[4] = {{CB_UP, 208.8f, 180.6f, 0, -1}, {CB_LEFT, 180.5f, 208.4f, -1, 0}, {CB_RIGHT, 237.1f, 208.4f, 1, 0}, {CB_DOWN, 208.8f, 236.2f, 0, 1}};
+    for(int i = 0; i < 4; i++) {
+      int on = con(single ? single[i] : D[i].m);
+      ct_ring(D[i].x, D[i].y, 13.2f, on);
+      ct_tri(D[i].x, D[i].y, D[i].dx, D[i].dy, 4.6f, on);
+    }
+    int cap = single ? conx(CX_HOME | CX_CAPTURE) : conx(CX_CAPTURE);
+    ct_rrect_part(212.6f, 264.6f, 19, 19, 3.2f, cap);
+    cp_circle(222.1f, 274.1f, 5.4f);
+    cp_stroke(cap ? 0xffffffffu : CT_LINE);
+    ct_ring2(208.8f, 113.2f, CT_BLUE2);
+    if(single) ct_jedges(1, 1);
+  }
+  if(which & 2) {
+    ct_j2body(332.5f, 13.8f, 118.9f, 376.2f, 0);
+    ct_j2rail(319.4f, single != NULL);
+    if(!single) {
+      ct_j2shoulder(389.4f, 75.8f, 0, con(CB_R));
+      ct_text("Right", 391.9f, 345, 15, 0);
+    }
+    const float px = 352.5f, py = 59.4f, a = 8.2f, b = 2.5f; /* a bare plus */
+    cp_begin();
+    cp_pt(px - b, py - a), cp_pt(px + b, py - a), cp_pt(px + b, py - b), cp_pt(px + a, py - b), cp_pt(px + a, py + b), cp_pt(px + b, py + b);
+    cp_pt(px + b, py + a), cp_pt(px - b, py + a), cp_pt(px - b, py + b), cp_pt(px - a, py + b), cp_pt(px - a, py - b), cp_pt(px - b, py - b);
+    ct_ink(single ? con(CB_PLUS | CB_MINUS) : con(CB_PLUS), 0);
+    static const float F[4][2] = {{388.3f, 86.8f}, {360, 113.9f}, {416.6f, 113.9f}, {388.3f, 141}};
+    static const uint64_t M[4] = {CB_X, CB_Y, CB_A, CB_B};
+    static const char* const LB[4] = {"X", "Y", "A", "B"};
+    for(int i = 0; i < 4; i++) {
+      int on = con(single ? single[i] : M[i]);
+      ct_ring(F[i][0], F[i][1], 13.2f, on);
+      if(!single) ct_text(LB[i], F[i][0], F[i][1], 12, on);
+    }
+    ct_stick(388.3f, 207.7f, rings, 2, 19.6f, 12, single ? sax : g_cax[2], single ? say : g_cax[3], con(single ? CB_LS | CB_RS : CB_RS), 6);
+    int hm = single ? conx(CX_HOME | CX_CAPTURE) : conx(CX_HOME);
+    ct_ring(363, 273, 11, hm);
+    cp_begin(); /* the house */
+    cp_pt(363, 267.4f), cp_pt(369, 272.6f), cp_pt(367.2f, 272.6f), cp_pt(367.2f, 278), cp_pt(358.8f, 278), cp_pt(358.8f, 272.6f), cp_pt(357, 272.6f);
+    cp_fill(hm ? 0xffffffffu : CT_LINE);
+    ct_rrect_part(353.5f, 301.8f, 19, 19, 3.2f, 0);
+    if(!single) ct_text("C", 363, 311.3f, 11, 0);
+    ct_ring2(388.3f, 207.7f, CT_RED2);
+    if(single) ct_jedges(0, 1);
   }
 }
 
@@ -532,19 +648,19 @@ static void ctl_draw(int kind, float x, float y, float w, float h, uint64_t pb, 
     int left = kind == 'L';
     int32_t sx = ax[0] ? ax[0] : ax[2], sy = ax[1] ? ax[1] : ax[3];
     ct_set(ox, oy, k, 0);
-    ct_text(left ? "Left Joy-Con" : "Right Joy-Con", 300, 345, 16, 0);
-    ct_text("SL", left ? 175 : 213, 88, 12, 0);
-    ct_text("SR", left ? 387 : 425, 88, 12, 0);
+    ct_text(g_ct_two ? (left ? "Left Joy-Con 2" : "Right Joy-Con 2") : left ? "Left Joy-Con" : "Right Joy-Con", 300, 345, 16, 0);
+    ct_text("SL", left ? 175 : 213, 82, 12, 0);
+    ct_text("SR", left ? 387 : 425, 82, 12, 0);
     float X, Y;
     ct_xy(300, 200, &X, &Y);
     if(left) {
       static const uint64_t map[4] = {CB_Y, CB_B, CB_X, CB_A}; /* up, left, right, down now sit west, south, north, east */
       ct_place(X, Y, k * 1.38f, -1.5707963f, 207.3f, 201.9f);
-      ct_joycons(1, map, -sy, sx); /* the stick's push turned back with the drawing */
+      (g_ct_two ? ct_joycons2 : ct_joycons)(1, map, -sy, sx); /* the stick's push turned back with the drawing */
     } else {
       static const uint64_t map[4] = {CB_A, CB_X, CB_B, CB_Y}; /* north, west, east, south now sit east, north, south, west */
       ct_place(X, Y, k * 1.38f, 1.5707963f, 391.9f, 201.9f);
-      ct_joycons(2, map, sy, -sx);
+      (g_ct_two ? ct_joycons2 : ct_joycons)(2, map, sy, -sx);
     }
     return;
   }
@@ -552,7 +668,7 @@ static void ctl_draw(int kind, float x, float y, float w, float h, uint64_t pb, 
   if(kind == 'J') {
     ct_trigger(150, -46, 80, 36, g_cax[4], con(CB_ZL), "ZL");
     ct_trigger(370, -46, 80, 36, g_cax[5], con(CB_ZR), "ZR");
-    ct_joycons(3, NULL, 0, 0);
+    (g_ct_two ? ct_joycons2 : ct_joycons)(3, NULL, 0, 0);
   } else if(kind == 'p')
     ct_pro();
   else if(kind == 'x')

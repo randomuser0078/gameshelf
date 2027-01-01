@@ -23,11 +23,73 @@
 #include "controls.h"
 #include "library.h"
 #include "translator.h"
+#include "joy2/joy2_shelf.h"
+
+// Switch 2 Joy-Cons without any (joy2/joy2_shelf.c is not linked here): the test says which halves are connected
+static struct { bool l = false, r = false, split = false; } fakeJ2;
+extern "C" {
+void j2s_start(const char *, const char *) {}
+void j2s_hold(int) {}
+void j2s_away(int) {}
+void j2s_stop(void) {}
+static QList<QPair<QByteArray, int>> fakeJ2Rows;   // address, side * 10 + state
+static QByteArray fakeJ2Keep;
+void j2s_keep(const char *path) { fakeJ2Keep = path; }
+int j2s_row(int i, char *addr, int *right) {
+    if (i < 0 || i >= fakeJ2Rows.size()) return -1;
+    memcpy(addr, fakeJ2Rows[i].first.constData(), 18);
+    *right = fakeJ2Rows[i].second / 10 - 1;
+    return fakeJ2Rows[i].second % 10;
+}
+void j2s_drop(const char *addr) { for (int i = 0; i < fakeJ2Rows.size(); i++) if (fakeJ2Rows[i].first == addr) { fakeJ2Rows.removeAt(i); break; } }
+int j2s_known(char *, int) { return 0; }
+void j2s_split(int on) { fakeJ2.split = on; }
+int j2s_kind(int w) {
+    if ((w == 0) == fakeJ2.split) return 0;
+    const bool l = fakeJ2.l && w != 2, r = fakeJ2.r && w != 1;
+    return l && r ? 'J' : l ? 'L' : r ? 'R' : 0;
+}
+int j2s_at(int i) { for (int w = 0; w < 3; w++) if (j2s_kind(w) && !i--) return w; return -1; }
+void j2s_serial(int w, char *out, int n) { const int k = j2s_kind(w); snprintf(out, size_t(n), "%s", k == 'J' ? "HBL00000001.HCR00000002" : k == 'L' ? "HBL00000001" : k == 'R' ? "HCR00000002" : ""); }
+int j2s_button(int, int) { return 0; }
+int j2s_axis(int, int) { return 0; }
+void j2s_rumble(int, unsigned, unsigned, unsigned) {}
+}
 
 class GameshelfTests : public QObject {
     Q_OBJECT
 
 private slots:
+    // the looks (2026-12-31): the option is kept, only the four names are taken, and every game has its deep colour
+    void looks() {
+        QTemporaryDir dir;
+        QFile f(dir.filePath("games.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray("{'games': [{'id': 'a', 'title': 'A', 'accent': '#2e86de'}, {'id': 'b', 'title': 'B', 'accent': '#e8a317', 'deep': '#8a2c0a'},"
+                           " {'id': 'c', 'title': 'C', 'accent': '#f2c12e', 'deep': 'junk'}]}").replace('\'', '"'));   // (moc trips over a # in a raw string)
+        f.close();
+        Library l = Library::load(dir.path());
+        QCOMPARE(l.look, QString());
+        QCOMPARE(l.games[1].deep, QString("#8a2c0a"));
+        QCOMPARE(l.games[2].deep, deepColour("#f2c12e"));
+        for (const char *c : {"#2e86de", "#f2c12e", "#dc1f26", "#ffffff", "#000000", "junk", ""}) {
+            const QColor d(deepColour(c));
+            QVERIFY(d.isValid());
+            QVERIFY2(d.lightnessF() < 0.3, c);   // white is written on it
+        }
+        QVERIFY(qAbs(QColor(deepColour("#2e86de")).hslHue() - QColor("#2e86de").hslHue()) < 4);
+        QCOMPARE(QColor(deepColour("#f2c12e")).hslHue(), 18);
+        Backend b(dir.path());
+        QCOMPARE(b.options().value("look").toString(), QString("classic"));
+        QVERIFY(!b.setOption("look", "flip"));
+        for (const char *v : {"layers", "dial", "clean", "cinema", "glass", "classic"}) {
+            QVERIFY(b.setOption("look", v));
+            QCOMPARE(b.options().value("look").toString(), QString(v));
+            QCOMPARE(Library::load(dir.path()).look, QString(v));
+        }
+        QCOMPARE(b.games().value(0).toMap().value("deep").toString(), deepColour("#2e86de"));
+    }
+
     void initTestCase()
     {
         // 2026-12-15: the PC's own Game Shelf folder must not decide a test. Three tests failed once a real one-folder install
@@ -97,6 +159,29 @@ private slots:
         QCOMPARE(formatLastPlayed(QDateTime(), now), QString("Never"));
     }
 
+    // Add controller's rows for the Switch 2 Joy-Cons: what joy2_shelf.c keeps, as the page's device rows; Forget takes one off
+    void joy2PadsForAddController() {
+        QTemporaryDir dir;
+        fakeJ2Rows = {{"AA:BB:CC:00:00:01", 12}, {"AA:BB:CC:00:00:02", 20}, {"AA:BB:CC:00:00:03", 1}};
+        Backend backend(dir.path());
+        QCOMPARE(fakeJ2Keep, QFile::encodeName(dir.path() + "/joy2-pads.tsv"));
+        QSignalSpy spy(&backend, &Backend::joy2PadsChanged);
+        const QVariantList rows = backend.joy2Pads();
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows[0].toMap().value("kind").toString(), QString("joycon2-left"));
+        QVERIFY(rows[0].toMap().value("connected").toBool() && rows[0].toMap().value("paired").toBool() && rows[0].toMap().value("joy2").toBool());
+        QCOMPARE(rows[1].toMap().value("kind").toString(), QString("joycon2-right"));
+        QVERIFY(!rows[1].toMap().value("connected").toBool() && !rows[1].toMap().value("busy").toBool());
+        QCOMPARE(rows[2].toMap().value("kind").toString(), QString("joycon2-pair"));   // side not known yet
+        QVERIFY(rows[2].toMap().value("busy").toBool());
+        backend.joy2Refresh();
+        QCOMPARE(spy.count(), 0);   // nothing changed: no signal
+        backend.forgetJoy2("AA:BB:CC:00:00:02");
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(backend.joy2Pads().size(), 2);
+        QCOMPARE(backend.joy2Pads()[1].toMap().value("address").toString(), QString("AA:BB:CC:00:00:03"));
+        fakeJ2Rows.clear();
+    }
     void playReportsAnUnbuiltGame()
     {
         QTemporaryDir dir;
@@ -146,7 +231,9 @@ private slots:
         Backend backend(dir.path());
         backend.play(0);
         QVERIFY(backend.busy());
+        QVERIFY(!backend.setOption("look", "dial"));   // the look stays while a game starts or runs
         QTRY_VERIFY(!backend.busy());
+        QVERIFY(backend.setOption("look", "dial") && backend.setOption("look", "classic"));
         QCOMPARE(backend.crash().value("title").toString(), QString("Alpha"));
         QVERIFY(backend.crash().value("detail").toString().contains("svcBreak"));
         backend.startAgain();   // the same game once more
@@ -343,6 +430,63 @@ private slots:
     }
 
     // b33: SDL's combined Joy-Con pair has no device: the connected Bluetooth Joy-Cons' addresses, left then right, only for one of each
+    void joycon2SeparateAndCombine()
+    {
+        const QString pair = "050000007e0500006820000" "06a324a00-HBL00000001.HCR00000002";
+        const QString left = "050000007e0500006720000" "06a324c00-HBL00000001", right = "050000007e0500006620000" "06a325200-HCR00000002";
+        fakeJ2 = {};
+        Controls c;
+        c.setSeatIds("|||");
+        c.watchSeats(true);
+        for (const QVariant &s : c.seats())
+            if (!s.toMap().value("empty").toBool())
+                QSKIP("a real controller is connected");
+        auto kinds = [&c] { QStringList k; for (const QVariant &s : c.seats()) k << s.toMap().value("kind").toString(); return k.join('|'); };
+        // one half first, then the other: a pair, one seat, remembered as the game names it
+        fakeJ2.r = true; c.watchSeats(true);
+        QCOMPARE(kinds(), QString("joycon2-right|||"));
+        fakeJ2.l = true; c.watchSeats(true);
+        QCOMPARE(kinds(), QString("joycon2-pair|||"));
+        QCOMPARE(c.seatIds().split('|').value(0), pair);
+        // separated: the left one keeps the seat, the right one sits next to it
+        c.setJoyconsCombined(false); c.watchSeats(true);
+        QCOMPARE(kinds(), QString("joycon2-left|joycon2-right||"));
+        QCOMPARE(c.seatIds(), left + "|" + right + "||");
+        // the player numbers can be swapped, and hold when the Joy-Cons go to sleep and come back the other way round
+        QVERIFY(c.swapSeats(0, 1));
+        QCOMPARE(kinds(), QString("joycon2-right|joycon2-left||"));
+        fakeJ2.l = fakeJ2.r = false; c.watchSeats(true);
+        QCOMPARE(kinds(), QString("|||"));
+        fakeJ2.l = fakeJ2.r = true; c.watchSeats(true);
+        QCOMPARE(kinds(), QString("joycon2-right|joycon2-left||"));
+        // together again: one controller, the lower seat
+        c.setJoyconsCombined(true); c.watchSeats(true);
+        QCOMPARE(kinds(), QString("joycon2-pair|||"));
+        QCOMPARE(c.seatIds().split('|').value(0), pair);
+        // a pair remembered as Player 2: its first half to come takes that seat (then, with nobody in it, Player 1)
+        fakeJ2 = {};
+        Controls d;
+        d.setSeatIds("other|" + pair + "||");
+        fakeJ2.l = true; d.watchSeats(true);
+        QCOMPARE(d.seats().value(0).toMap().value("kind").toString(), QString("joycon2-left"));
+        QCOMPARE(d.seatIds(), left + "|other||");   // moved up: the two seats swapped, ids too
+        // left over from a game: the pair between its halves. Separated, they are Player 1 and 2; with pairs on, one seat
+        fakeJ2 = {};
+        fakeJ2.l = fakeJ2.r = true;
+        Controls e;
+        e.setJoyconsCombined(false);
+        e.setSeatIds(right + "|" + pair + "|" + left + "|other");
+        e.watchSeats(true);
+        QCOMPARE(e.seatIds(), right + "|" + left + "|other|");
+        QCOMPARE(e.seats().value(0).toMap().value("kind").toString(), QString("joycon2-right"));
+        QCOMPARE(e.seats().value(1).toMap().value("kind").toString(), QString("joycon2-left"));
+        Controls f;
+        f.setJoyconsCombined(true);
+        f.setSeatIds("other|" + right + "|" + pair + "|" + left);
+        QCOMPARE(f.seatIds(), "other|" + pair + "||");
+        fakeJ2 = {};
+    }
+
     void joyconPairAddresses()
     {
         QTemporaryDir sys;

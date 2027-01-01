@@ -1494,6 +1494,25 @@ static void hle_ctrl_support(CPU* RESTRICT c, u64 entry) {
         }
       }
       if(n != declined_n) declined_n = -1;
+      /* the reverse (2026-12-30): enough players, but the mode takes Joy-Cons in pairs only (Sports Resort's Archery) and they are held one
+         per player. Closed without combining them, it opens again only once the game has stopped asking for 2 s (chosen again), not at
+         every frame of a game that keeps asking */
+      extern int hid_pair_needed(int min_players);
+      static u64 declined_ns;
+      if(attended && hid_pair_needed(mn)) {
+        u64 now = plat_ns();
+        if(declined_ns && now - declined_ns < 2000000000ull) declined_ns = now;
+        else if(ovl_players_prompt(0)) {
+          extern int backend_joycons_busy(void);
+          for(int w = 0; w < 400 && backend_joycons_busy(); w++) plat_sleep_ns(10000000);
+          plat_sleep_ns(100000000);
+          n = swr_players_shown();
+          int still = hid_pair_needed(mn);
+          declined_ns = still ? plat_ns() : 0;
+          LOG("hid: ShowControllerSupport: the mode takes Joy-Cons in pairs only: the Players page waited, %s, %d player%s now\n",
+              still ? "still one per player" : "combined", n, n == 1 ? "" : "s");
+        }
+      }
     }
     if(mx >= 1 && n > mx) n = mx;
     if(single) n = 1;

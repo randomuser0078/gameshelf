@@ -384,6 +384,7 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
         h264_libs = [os.path.join(oh, 'libopenh264.a')]
     h264 = all(os.path.isfile(lib) for lib in h264_libs) and backend in ('win32', 'x11', 'headless')
     srcs += [os.path.join(RT, 'host1x.c')]
+    if not target_win and backend == 'x11': srcs += [os.path.join(RT, 'joy2', 'joy2_link.c')]   # Switch 2 Joy-Cons (joy2_seat.h)
     if not target_win: srcs += [os.path.join(RT, 'glibc_compat.c')]   # runs on glibc 2.34+ (Ubuntu 22.04, Debian 12)
     # hwopus: libopus (BSD), same rule as OpenH264
     op = os.path.join(RT, 'opus', 'win' if target_win else 'lin')

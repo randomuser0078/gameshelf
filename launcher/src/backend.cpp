@@ -22,6 +22,7 @@
 #include <QProcessEnvironment>
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QTimer>
 #include <QGuiApplication>
 #include <QLocale>
 #include <QRegularExpression>
@@ -32,8 +33,13 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include "joy2/joy2_shelf.h"
+
+static bool lookNamed(const QString &l) { return QStringList{"layers", "dial", "clean", "cinema", "glass"}.contains(l); }   // a look other than Classic
+
 Backend::Backend(const QString &dataDirectory, QObject *parent)
     : QObject(parent), m_dataDirectory(dataDirectory), m_library(Library::load(dataDirectory)) {
+    joy2Start();
     for (const Game &game : m_library.games)
         m_gameMaps.append(game.toMap());
     m_error = m_library.error;
@@ -63,6 +69,7 @@ Backend::Backend(const QString &dataDirectory, QObject *parent)
 }
 
 Backend::~Backend() {
+    j2s_stop();   // the Switch 2 Joy-Cons are let go
     stopPrebuild();
     if (m_install) {   // a package manager mid-install is never stopped: it runs as root and finishes on its own
         m_install->disconnect(this);
@@ -221,6 +228,85 @@ void Backend::applyControls(const Game &game, bool clearing) {
         out.write(lines.join('\n').toUtf8());
         out.commit();
     }
+}
+
+// ---------- Game Shelf's own update (Help > About) ----------
+// tools/selfupdate.py does the work and says how far it is, one JSON object a line; the last line is the result.
+void Backend::runUpdate(const QString &step) {
+    if (m_updateJob)
+        return;
+    const QString tool = QFileInfo(m_library.addGame).absolutePath() + "/selfupdate.py";
+    const QString py = python();
+    const QString current = QCoreApplication::applicationVersion();
+    if (!QFileInfo(tool).isFile() || py.isEmpty()) {
+        m_update = {{"state", "unsupported"}, {"current", current}, {"message", tr("this Game Shelf has no update tool")}};
+        emit updateChanged();
+        return;
+    }
+    m_update.insert("busy", true);
+    m_update.insert("step", step);
+    m_updateStep = step;
+    m_updateAnswered = false;
+    m_update.remove("message");
+    emit updateChanged();
+    m_updateJob = new QProcess(this);
+    m_updateJob->setProcessChannelMode(QProcess::SeparateChannels);
+    m_updateJob->setStandardErrorFile(QProcess::nullDevice());
+    auto take = [this](bool last) {
+        while (m_updateJob->canReadLine() || (last && m_updateJob->bytesAvailable() > 0)) {
+            const QJsonObject o = QJsonDocument::fromJson(m_updateJob->readLine().trimmed()).object();
+            if (!o.contains("state"))
+                continue;
+            const QString step = m_update.value("step").toString();
+            m_update = o.toVariantMap();
+            m_update.insert("busy", !last);
+            m_update.insert("step", step);
+            m_updateAnswered = true;
+        }
+    };
+    connect(m_updateJob, &QProcess::readyReadStandardOutput, this, [this, take] { take(false); emit updateChanged(); });
+    connect(m_updateJob, &QProcess::finished, this, [this, take, current](int, QProcess::ExitStatus status) {
+        take(true);
+        m_updateJob->deleteLater();
+        m_updateJob = nullptr;
+        const QString state = m_update.value("state").toString();
+        // the tool's last line is a result; anything else (no line at all, still a progress line) means it died on the way
+        if (status != QProcess::NormalExit || state.isEmpty() || state == "downloading" || state == "checking" || !m_updateAnswered)
+            m_update = {{"state", "error"}, {"current", current}, {"message", tr("The update stopped before it was done. Nothing was changed.")}};
+        m_update.insert("busy", false);
+        emit updateChanged();
+        if (m_update.value("state").toString() == "swapped") {   // the new version in the old one's place: start it, and leave
+            QStringList args;
+            if (m_dataDirectory != ShelfRoot::find().shelf)
+                args << "--data" << m_dataDirectory;
+            // only once this one is gone: a second Game Shelf on the same shelf hands over to the first and ends (main.cpp, b29).
+            // The little shell waits for this process to end (at most 20 s), then becomes the new Game Shelf
+            // (ended = gone, or left as a zombie by a parent that has not collected it yet)
+            QStringList sh{"-c", "n=0; while [ -d /proc/$1 ] && ! grep -qs '^State:.Z' /proc/$1/status && [ $n -lt 100 ]; do sleep 0.2; n=$((n+1)); done; shift; exec \"$@\"",
+                           "gameshelf-restart", QString::number(QCoreApplication::applicationPid()), m_update.value("start").toString()};
+            if (QProcess::startDetached("/bin/sh", sh + args))
+                QTimer::singleShot(300, qApp, &QCoreApplication::quit);
+        }
+    });
+    m_updateJob->start(py, {"-I", tool, step, "--current", current});
+}
+
+void Backend::checkUpdate() { runUpdate("check"); }
+
+void Backend::getUpdate() {
+    if (m_update.value("state").toString() == "available")
+        runUpdate("get");
+}
+
+void Backend::finishUpdate() {
+    if (m_update.value("state").toString() != "ready")
+        return;
+    if (m_busy || m_playing || m_adding || m_prebuild) {   // their files are in the release that is about to be replaced
+        m_update.insert("message", tr("A game is running or being got ready. Finish the update when it is done."));
+        emit updateChanged();
+        return;
+    }
+    runUpdate("swap");
 }
 
 QString Backend::runtimeId() const {
@@ -397,12 +483,25 @@ void Backend::startGame() {
     env.insert("SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS", m_library.joycons == "separate" ? "0" : "1");
     // 2026-12-16: the pause menu and the game's notes in Game Shelf's look (the runtime's overlay.c reads it)
     env.insert("SWR_APPEARANCE", m_library.appearance == "light" ? "light" : "dark");
+    // 2026-12-31: the look, with the game's two colours; Classic sets nothing
+    const bool look = lookNamed(m_library.look);
+    for (const auto &[name, value] : {std::pair{"SWR_LOOK", m_library.look}, {"SWR_LOOK_ACCENT", game.accent}, {"SWR_LOOK_DEEP", game.deep}})
+        if (look)
+            env.insert(name, value);
+        else
+            env.remove(name);
     // a28: Save memory = the runtime leaves its pipeline prewarm out when this chip's pipeline cache is complete (2 to 3 GB less; it
     // builds everything up front by itself for one start when the cache is not: a new driver). Read at the game's start only.
     if (m_library.memory == "lean")
         env.insert("NXRT_VK_PREWARM_LEAN", "1");
     else
         env.remove("NXRT_VK_PREWARM_LEAN");
+    env.insert("SWR_JOY2_STREAM", "1");   // the game connects each Switch 2 Joy-Con the moment its search hears it (tools/joy2/joy2_find.py)
+    char known[128];   // the Switch 2 Joy-Cons the home screen holds: the game connects them straight at a press of a button
+    if (j2s_known(known, sizeof known))
+        env.insert("SWR_JOY2_KNOWN", known);
+    else
+        env.remove("SWR_JOY2_KNOWN");
     m_game->setProcessEnvironment(env);
     // run-game writes the game's log and memory log beside the executable.
     m_game->setStandardOutputFile(QProcess::nullDevice());
@@ -411,6 +510,7 @@ void Backend::startGame() {
         const Game &game = m_library.games.at(m_current);
         const qint64 seconds = m_started.secsTo(QDateTime::currentDateTime());
         m_game->deleteLater();
+        j2s_hold(0);   // the home screen looks for the Switch 2 Joy-Cons again
         m_autoShot.stop();
         if (!m_autoShots.isEmpty()) {
             const QStringList shots = m_autoShots;
@@ -468,9 +568,12 @@ void Backend::startGame() {
         finish();
     });
     connect(m_game, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
-        if (e == QProcess::FailedToStart)
+        if (e == QProcess::FailedToStart) {
+            j2s_hold(0);
             finish(tr("Could not start %1").arg(m_library.runGame));
+        }
     });
+    j2s_hold(1);   // the game takes the Switch 2 Joy-Cons over (it looks for them itself; a press of a button connects them)
     m_game->start(m_library.runGame, {game.exe, m_library.gpu});
 }
 
@@ -587,6 +690,7 @@ QVariantMap Backend::options() const {
     return {{"gpu", m_library.gpu}, {"mode", m_library.mode}, {"buttons", m_library.buttons}, {"players", m_library.players}, {"padTuning", m_library.padTuning},
             {"sounds", m_library.sounds.isEmpty() ? QStringLiteral("on") : m_library.sounds},
             {"appearance", m_library.appearance == "light" ? QStringLiteral("light") : QStringLiteral("dark")},
+            {"look", lookNamed(m_library.look) ? m_library.look : QStringLiteral("classic")},
             {"order", m_library.order == "added" ? QStringLiteral("added") : QStringLiteral("recent")},
             {"joycons", m_library.joycons == "separate" ? QStringLiteral("separate") : QStringLiteral("pair")},
             {"memory", m_library.memory == "lean" ? QStringLiteral("lean") : QStringLiteral("full")},
@@ -1034,9 +1138,11 @@ bool Backend::setOption(const QString &key, const QString &value) {
                                                     {"mode", {"auto", "docked", "handheld"}}, {"buttons", {"switch", "xbox"}},
                                                     {"sounds", {"on", "quiet", "off"}}, {"order", {"recent", "added"}},
                                                     {"joycons", {"pair", "separate"}}, {"memory", {"full", "lean"}},
-                                                    {"appearance", {"dark", "light"}}};
+                                                    {"appearance", {"dark", "light"}}, {"look", {"classic", "layers", "dial", "clean", "cinema", "glass"}}};
     static const QRegularExpression chipId("^[0-9a-f]{4}:[0-9a-f]{4}$");   // one chip, as tools/gpus.py lists it
     if (!allowed.contains(key) || !(allowed[key].contains(value) || (key == "gpu" && chipId.match(value).hasMatch())))
+        return false;
+    if (key == "look" && (m_busy || m_playing))   // not while a game starts or runs: its pause menu keeps the look it started with
         return false;
     if (!writeList([&](QJsonObject &root) { root.insert(key, value); }))
         return false;
@@ -1050,6 +1156,8 @@ bool Backend::setOption(const QString &key, const QString &value) {
         m_library.sounds = value;
     else if (key == "appearance")
         m_library.appearance = value;
+    else if (key == "look")
+        m_library.look = value;
     else if (key == "joycons")
         m_library.joycons = value;
     else if (key == "memory")
@@ -1987,8 +2095,49 @@ QVariantList Backend::foundPackages() const {
     return out;
 }
 
+// started once the library is known (the constructor, and again harmlessly at each reload)
+void Backend::joy2Start() {
+    j2s_keep(QFile::encodeName(m_dataDirectory + "/joy2-pads.tsv").constData());
+    if (!m_joy2Poll.isActive()) {
+        connect(&m_joy2Poll, &QTimer::timeout, this, &Backend::joy2Refresh);
+        m_joy2Poll.start(500);
+    }
+    joy2Refresh();
+    // Switch 2 Joy-Cons on the home screen (joy2/joy2_shelf.c): the search tool is the recompiler's. Not on a shelf whose launch script
+    // is missing or a stand-in (a test shelf's /usr/bin/true), and GAMESHELF_JOY2=0 keeps it off
+    if (qgetenv("GAMESHELF_JOY2") != "0" && qgetenv("QT_QPA_PLATFORM") != "offscreen" && QFileInfo(m_library.runGame).fileName() == "run-game" && QFileInfo(m_library.runGame).isExecutable())
+        j2s_start("python3", qEnvironmentVariableIsSet("GAMESHELF_JOY2_FIND") ? qgetenv("GAMESHELF_JOY2_FIND").constData()   // tests: another copy of the tool
+                                                                              : QFile::encodeName(recompRepo() + "/tools/joy2/joy2_find.py").constData());
+    static bool watched = false;
+    if (!watched) {
+        watched = true;
+        j2s_away(QGuiApplication::applicationState() != Qt::ApplicationActive);
+        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [](Qt::ApplicationState s) { j2s_away(s != Qt::ApplicationActive); });
+    }
+}
+
+void Backend::joy2Refresh() {
+    QVariantList rows;
+    char addr[18];
+    int right = -1;
+    for (int i = 0, st; (st = j2s_row(i, addr, &right)) >= 0; i++)
+        rows << QVariantMap{{"address", QString::fromLatin1(addr)}, {"joy2", true}, {"paired", true}, {"connected", st == 2}, {"busy", st == 1},
+                            {"name", right < 0 ? tr("Switch 2 Joy-Con") : right ? tr("Right Joy-Con 2") : tr("Left Joy-Con 2")},
+                            {"kind", right < 0 ? "joycon2-pair" : right ? "joycon2-right" : "joycon2-left"}};
+    if (rows != m_joy2Pads) {
+        m_joy2Pads = rows;
+        emit joy2PadsChanged();
+    }
+}
+
+void Backend::forgetJoy2(const QString &address) {
+    j2s_drop(address.toLatin1().constData());
+    joy2Refresh();
+}
+
 void Backend::reloadLibrary() {
     m_library = Library::load(m_dataDirectory);
+    joy2Start();
     m_gameMaps.clear();
     for (const Game &game : m_library.games)
         m_gameMaps.append(game.toMap());
